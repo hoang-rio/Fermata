@@ -58,6 +58,7 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private static final Pref<BooleanSupplier> YT_PLAYER_CONTROLS =
 			Pref.b("YT_PLAYER_CONTROLS", false);
 	private static final Pref<BooleanSupplier> YT_PAUSE_ON_LEAVE = Pref.b("YT_PAUSE_ON_LEAVE", !AUTO);
+	private static final Pref<BooleanSupplier> YT_VOICE_OPEN_FIRST_VIDEO = Pref.b("YT_VOICE_OPEN_FIRST_VIDEO", false);
 	private boolean ignorePrefChange;
 
 	@IdRes
@@ -104,6 +105,11 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 		MainActivityPrefs.get().addBroadcastListener(this);
 		FermataApplication.get().getPreferenceStore().addBroadcastListener(this);
 
+		if (getPreferenceStore().getBooleanPref(YT_VOICE_OPEN_FIRST_VIDEO) &&
+				!getPreferenceStore().getBooleanPref(YT_PLAYER_CONTROLS)) {
+			getPreferenceStore().applyBooleanPref(YT_PLAYER_CONTROLS, true);
+		}
+
 		set.addBooleanPref(o -> {
 			o.store = getPreferenceStore();
 			o.pref = YT_OPEN_ON_START;
@@ -141,13 +147,21 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 			o.pref = YT_PLAYER_CONTROLS;
 			o.title = R.string.youtube_player_controls;
 			o.subtitle = R.string.youtube_player_controls_sub;
-			o.visibility = visibility;
+			o.visibility = visibility.and(new PrefCondition<>(getPreferenceStore(), YT_VOICE_OPEN_FIRST_VIDEO,
+					p -> !getPreferenceStore().getBooleanPref(p)));
 		});
 		set.addBooleanPref(o -> {
 			o.store = getPreferenceStore();
 			o.pref = YT_PAUSE_ON_LEAVE;
 			o.title = R.string.youtube_pause_on_leave;
 			o.subtitle = R.string.youtube_pause_on_leave_sub;
+			o.visibility = visibility;
+		});
+		set.addBooleanPref(o -> {
+			o.store = getPreferenceStore();
+			o.pref = YT_VOICE_OPEN_FIRST_VIDEO;
+			o.title = R.string.youtube_voice_open_first_video;
+			o.subtitle = R.string.youtube_voice_open_first_video_sub;
 			o.visibility = visibility;
 		});
 
@@ -187,6 +201,17 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 					getInfo().className.equals(MainActivityPrefs.get().getShowAddonOnStartPref()));
 		}
 
+		if (prefs.contains(YT_VOICE_OPEN_FIRST_VIDEO) && store.getBooleanPref(YT_VOICE_OPEN_FIRST_VIDEO)
+				&& !getPreferenceStore().getBooleanPref(YT_PLAYER_CONTROLS)) {
+			getPreferenceStore().applyBooleanPref(YT_PLAYER_CONTROLS, true);
+			android.widget.Toast.makeText(FermataApplication.get(), R.string.youtube_voice_open_first_video_controls_on,
+					android.widget.Toast.LENGTH_SHORT).show();
+		}
+		if (prefs.contains(YT_PLAYER_CONTROLS) && store.getBooleanPref(YT_VOICE_OPEN_FIRST_VIDEO)
+				&& !store.getBooleanPref(YT_PLAYER_CONTROLS)) {
+			getPreferenceStore().applyBooleanPref(YT_PLAYER_CONTROLS, true);
+		}
+
 		ignorePrefChange = false;
 	}
 
@@ -216,6 +241,10 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 
 	boolean pauseOnLeave() {
 		return getPreferenceStore().getBooleanPref(YT_PAUSE_ON_LEAVE);
+	}
+
+	boolean voiceOpenFirstVideo() {
+		return getPreferenceStore().getBooleanPref(YT_VOICE_OPEN_FIRST_VIDEO);
 	}
 
 	boolean autoHighestQuality() {

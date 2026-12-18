@@ -24,6 +24,7 @@ import me.aap.fermata.media.lib.MediaLib;
 import me.aap.fermata.media.service.FermataServiceUiBinder;
 import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
+import me.aap.fermata.ui.activity.VoiceCommand;
 import me.aap.fermata.ui.view.VideoView;
 import me.aap.utils.function.LongSupplier;
 import me.aap.utils.log.Log;
@@ -156,6 +157,19 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 		});
 	}
 
+	@Override
+	public void voiceCommand(VoiceCommand cmd) {
+		YoutubeWebView v = getWebView();
+		if (v != null) {
+			YoutubeAddon a = v.getAddon();
+			boolean auto = (a != null) && a.voiceOpenFirstVideo()
+					&& (cmd.isPlay() || cmd.isOpen())
+					&& (cmd.getQuery() != null) && !cmd.getQuery().trim().isEmpty();
+			v.setAutoOpenFirstVideo(auto);
+		}
+		super.voiceCommand(cmd);
+	}
+
 	public void loadUrl(String url) {
 		FermataWebView v = getWebView();
 		if (v != null) v.loadUrl(url);
@@ -174,7 +188,19 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 			if (chrome == null) return;
 
 			// Only while on screen: off screen, full screen would hide the page and pause the video
-			if (isResumed() && !DEFAULT_URLS.contains(getUrl())) chrome.enterFullScreen();
+			if (isResumed() && !DEFAULT_URLS.contains(getUrl())) {
+				boolean voiceOpened = (v instanceof YoutubeWebView) &&
+						((YoutubeWebView) v).isVoiceOpenedPendingFullscreen();
+				if (voiceOpened) {
+					YoutubeWebView yv = (YoutubeWebView) v;
+					yv.clearVoiceOpenedPendingFullscreen();
+					android.util.Log.d("Fermata.YT", "Using pseudo fullscreen for voice-opened video");
+					chrome.enterNativeFullScreen();
+					yv.enterPseudoFullScreen();
+				} else {
+					chrome.enterFullScreen();
+				}
+			}
 		} else if (YoutubeMediaEngine.isYoutubeItem(oldItem)) {
 			FermataWebView v = getWebView();
 			if (v == null) return;

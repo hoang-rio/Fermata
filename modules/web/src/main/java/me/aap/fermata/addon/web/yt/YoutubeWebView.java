@@ -10,11 +10,13 @@ import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PLAYING;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PROGRESS;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_QUALITIES;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.os.SystemClock;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.AttributeSet;
 import android.webkit.CookieManager;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -56,6 +58,10 @@ public class YoutubeWebView extends FermataWebView {
 	// The video this page is reopening, set as it was once it starts playing
 	@Nullable
 	private Video reopening;
+	// A voice search asked to open the first result when the search results page loads
+	private boolean autoOpenFirstVideo;
+	// Voice-opened video may need native fullscreen fallback (no user gesture for JS fullscreen)
+	private boolean voiceOpenedPendingFullscreen;
 
 	// left: when it stopped playing, as SystemClock.elapsedRealtime(), or now if it's playing
 	record Video(String url, long position, boolean playing, long left) {
@@ -87,6 +93,40 @@ public class YoutubeWebView extends FermataWebView {
 		return (YoutubeAddon) super.getAddon();
 	}
 
+	void setAutoOpenFirstVideo(boolean v) {
+		autoOpenFirstVideo = v;
+	}
+
+	boolean isVoiceOpenedPendingFullscreen() {
+		return voiceOpenedPendingFullscreen;
+	}
+
+	void clearVoiceOpenedPendingFullscreen() {
+		voiceOpenedPendingFullscreen = false;
+	}
+
+	private void openFirstVideoResult() {
+		voiceOpenedPendingFullscreen = true;
+		String js = "(function(){" +
+				"if(window.__fermataAutoOpenFirst)return;" +
+				"window.__fermataAutoOpenFirst=true;" +
+				"var tries=0;" +
+				"function pick(){" +
+				"var a=document.querySelector('ytm-video-with-context-renderer a[href*=\"/watch?v=\"]')" +
+				"||document.querySelector('ytm-compact-video-renderer a[href*=\"/watch?v=\"]')" +
+				"||document.querySelector('ytm-video-card-renderer a[href*=\"/watch?v=\"]')" +
+				"||document.querySelector('a.media-item-thumbnail-container[href*=\"/watch?v=\"]')" +
+				"||document.querySelector('a.compact-media-item-image[href*=\"/watch?v=\"]')" +
+				"||document.querySelector('a#video-title[href*=\"/watch?v=\"]');" +
+				"if(a&&a.href){window.__fermataAutoOpenFirst=false;a.click();return;}" +
+				"if(tries++<40){setTimeout(pick,250);}else{window.__fermataAutoOpenFirst=false;}" +
+				"}" +
+				"pick();" +
+				"})();";
+		Log.d("Voice search: opening first YouTube video result");
+		evaluateJavascript(js, null);
+	}
+
 	@Override
 	public void onPreferenceChanged(PreferenceStore store, List<PreferenceStore.Pref<?>> prefs) {
 		super.onPreferenceChanged(store, prefs);
@@ -101,6 +141,13 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	public void loadUrl(@NonNull String url) {
+		if ((url.startsWith("http://") || url.startsWith("https://"))
+				&& !YoutubeUrls.isSearchResultsUrl(url)) {
+			autoOpenFirstVideo = false;
+		}
+		if (YoutubeUrls.isSearchResultsUrl(url)) {
+			voiceOpenedPendingFullscreen = false;
+		}
 		Log.d("Loading URL: " + url);
 		super.loadUrl(url);
 	}
@@ -116,6 +163,8 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	public void goBack() {
+		autoOpenFirstVideo = false;
+		voiceOpenedPendingFullscreen = false;
 		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
 		if (cb.getEngine() instanceof YoutubeMediaEngine) cb.onStop();
 
@@ -229,6 +278,10 @@ public class YoutubeWebView extends FermataWebView {
 		injectSponsorBlock();
 		addFocusHighlight();
 		CookieManager.getInstance().flush();
+		if (autoOpenFirstVideo && YoutubeUrls.isSearchResultsUrl(uri)) {
+			autoOpenFirstVideo = false;
+			openFirstVideoResult();
+		}
 	}
 
 	protected void submitForm() {
@@ -331,6 +384,37 @@ public class YoutubeWebView extends FermataWebView {
 				YoutubeSponsorBlock.getConfigJson(getAddon().getPreferenceStore()) + ");", null);
 	}
 
+	void enterPseudoFullScreen() {
+		Log.d("Voice search: enterPseudoFullScreen");
+		evaluateJavascript("(function(){" +
+				"if(window.__fermataPseudoFS) return;" +
+				"window.__fermataPseudoFS=true;" +
+				"var st=document.createElement('style');" +
+				"st.id='fermata-pseudo-fs';" +
+				"st.textContent='" +
+				"ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer{display:none!important;}" +
+				"#player-container-id{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-height:none!important;z-index:2147483647!important;background:#000!important;}" +
+				"#movie_player,.html5-video-player{width:100%!important;height:100%!important;}" +
+				"';" +
+				"(document.head||document.documentElement).appendChild(st);" +
+				"console.log('Fermata pseudo FS applied');" +
+				"})();", null);
+	}
+
+	void exitPseudoFullScreen() {
+		Log.d("Voice search: exitPseudoFullScreen");
+		evaluateJavascript("(function(){" +
+				"window.__fermataPseudoFS=false;" +
+				"var st=document.getElementById('fermata-pseudo-fs');" +
+				"if(st&&st.parentNode) st.parentNode.removeChild(st);" +
+				"})();", null);
+	}
+
+	@Override
+	public void onNativeFullScreenExit() {
+		exitPseudoFullScreen();
+	}
+
 	protected boolean requestFullScreen() {
 		// With YouTube's controls, its own button lets YouTube switch to its full screen layout. Without the
 		// button (e.g. Shorts) the player goes full screen, and without the player the bare video, as without
@@ -358,6 +442,20 @@ public class YoutubeWebView extends FermataWebView {
 				"  }\n" +
 				"})();");
 		return true;
+	}
+
+	@SuppressLint("ClickableViewAccessibility")
+	@Override
+	public boolean onTouchEvent(android.view.MotionEvent event) {
+		if (voiceOpenedPendingFullscreen && (event.getAction() == android.view.MotionEvent.ACTION_DOWN)) {
+			String url = getUrl();
+			FermataChromeClient chrome = getWebChromeClient();
+			if (((chrome == null) || !chrome.isFullScreen()) && !YoutubeUrls.isSearchResultsUrl(url)) {
+				voiceOpenedPendingFullscreen = false;
+				if (chrome != null) chrome.enterFullScreen();
+			}
+		}
+		return super.onTouchEvent(event);
 	}
 
 	void play() {
