@@ -355,6 +355,7 @@ public class YoutubeWebView extends FermataWebView {
 				"  v.addEventListener('pause', function(e) {\n" +
 				"    if (!isPreview(v) && !v.fermataStopped) " + JS_EVENT + "(" + JS_VIDEO_PROGRESS +
 				", Math.floor(v.currentTime) + '|' + fermataVideoUrl());\n" +
+				"    if (window.__fermataClickContinue) { setTimeout(window.__fermataClickContinue, 300); setTimeout(window.__fermataClickContinue, 1500); }\n" +
 				"    videoEvent(v, " + JS_VIDEO_PAUSED + ");\n" +
 				"  });\n" +
 				"  v.addEventListener('timeupdate', function(e) {\n" +
@@ -387,6 +388,31 @@ public class YoutubeWebView extends FermataWebView {
 				"  } catch (e) {}\n" +
 				"  return '';\n" +
 				"}\n" +
+				"function fermataKeepWatching() {\n" +
+				"  if (window.__fermataKeepWatching) return;\n" +
+				"  window.__fermataKeepWatching = true;\n" +
+				"  function clickContinue() {\n" +
+				"    var dialogs = document.querySelectorAll('ytmusic-you-there-renderer,yt-confirm-dialog-renderer,ytm-confirm-dialog-renderer');\n" +
+				"    for (var i = 0; i < dialogs.length; i++) {\n" +
+				"      var d = dialogs[i];\n" +
+				"      if (!d || d.offsetParent === null) continue;\n" +
+				"      var btn = d.querySelector('#confirm-button button, yt-button-renderer#confirm-button button, button[aria-label]');\n" +
+				"      if (!btn) btn = d.querySelector('button, ytm-button-renderer');\n" +
+				"      if (btn) { try { btn.click(); } catch (e) {} }\n" +
+				"    }\n" +
+				"    var boxes = document.querySelectorAll('ytd-popup-container tp-yt-paper-dialog, tp-yt-paper-dialog, [role*=dialog]');\n" +
+				"    for (var j = 0; j < boxes.length; j++) {\n" +
+				"      var box = boxes[j];\n" +
+				"      if (!box || box.offsetParent === null) continue;\n" +
+				"      var tx = ((box.innerText || box.textContent || '') + '').toLowerCase();\n" +
+				"      if (!(tx.indexOf('continue watching') >= 0 || tx.indexOf('still watching') >= 0 || tx.indexOf('video paused') >= 0)) continue;\n" +
+				"      var b = box.querySelector('#confirm-button button, yt-button-renderer#confirm-button button, button');\n" +
+				"      if (b) { try { b.click(); } catch (e) {} }\n" +
+				"    }\n" +
+				"  }\n" +
+				"  window.__fermataClickContinue = clickContinue;\n" +
+				"  setInterval(clickContinue, 10000);\n" +
+				"}\n" +
 				"function findVideo() {\n" +
 				"  var video = document.querySelectorAll('video');" +
 				"  video.forEach(attachVideoListeners);\n" +
@@ -399,6 +425,7 @@ public class YoutubeWebView extends FermataWebView {
 				"    " + JS_EVENT + "(" + JS_FULL_SCREEN + ", e ? e.tagName : null);\n" +
 				"  });\n" +
 				"}\n" +
+				"fermataKeepWatching();\n" +
 				"findVideo();");
 	}
 
