@@ -66,14 +66,35 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 		long pos = ps.getLongPref(RESUME_POS);
 		ps.removePref(RESUME_POS);
 		MainActivityDelegate.getActivityDelegate(view.getContext()).onSuccess(a -> {
-			YoutubeWebView webView = a.findViewById(R.id.ytWebView);
+			YoutubeWebView layoutWebView = a.findViewById(R.id.ytWebView);
+			YoutubeWebView bg = addon.getBackgroundWebView();
+			YoutubeWebView webView = layoutWebView;
+			if (bg != null) {
+				addon.clearBackgroundWebView(bg);
+				android.view.ViewGroup parent = (android.view.ViewGroup) layoutWebView.getParent();
+				int idx = parent.indexOfChild(layoutWebView);
+				ViewGroup.LayoutParams lp = layoutWebView.getLayoutParams();
+				parent.removeView(layoutWebView);
+				if (bg.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) bg.getParent()).removeView(bg);
+				bg.setLayoutParams(lp);
+				bg.setId(layoutWebView.getId());
+				parent.addView(bg, idx, lp);
+				webView = bg;
+			}
+			YoutubeWebView wv = webView;
 			VideoView videoView = a.findViewById(R.id.ytVideoView);
 			YoutubeWebClient webClient = new YoutubeWebClient();
-			YoutubeChromeClient chromeClient = new YoutubeChromeClient(webView, videoView);
-			webView.init(addon, webClient, chromeClient);
+			YoutubeChromeClient chromeClient = new YoutubeChromeClient(wv, videoView);
+			if (bg != null) {
+				wv.setWebViewClient(webClient);
+				wv.setWebChromeClient(chromeClient);
+				registerListeners(a);
+				return;
+			}
+			wv.init(addon, webClient, chromeClient);
 			registerListeners(a);
 			YoutubeWebView.Video v = (state != null) ? new YoutubeWebView.Video(url, pos, !pause) :
-					a.isCarActivity() ? YoutubeWebView.takeOverVideo(a.getMediaSessionCallback(), webView) : null;
+					a.isCarActivity() ? YoutubeWebView.takeOverVideo(a.getMediaSessionCallback(), wv) : null;
 			if ((v == null) && (state == null)) {
 				// Fresh start, e.g. the process was killed after Android Auto disconnected
 				v = addon.getLastVideo(a.isCarActivity());
@@ -85,8 +106,8 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 				}
 			}
 			YoutubeWebView.Video video = v;
-			webView.loadUrl(DEFAULT_URL);
-			if ((video != null) && !DEFAULT_URL.equals(video.url())) a.post(() -> webView.reopen(video));
+			wv.loadUrl(DEFAULT_URL);
+			if ((video != null) && !DEFAULT_URL.equals(video.url())) a.post(() -> wv.reopen(video));
 		});
 	}
 

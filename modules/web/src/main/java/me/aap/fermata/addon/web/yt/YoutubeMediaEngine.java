@@ -58,10 +58,10 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	private String qualityUrl;
 	private boolean ignorePause;
 
-	public YoutubeMediaEngine(YoutubeWebView web, MainActivityDelegate a) {
+	public YoutubeMediaEngine(YoutubeWebView web, MediaSessionCallback cb, MediaLib lib) {
 		this.web = web;
-		cb = a.getMediaSessionCallback();
-		mediaRoot = new ExtRoot("youtube", a.getLib());
+		this.cb = cb;
+		mediaRoot = new ExtRoot("youtube", lib);
 		next = new YoutubeItem(NEXT_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/next"));
 		prev = new YoutubeItem(PREV_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/prev"));
 		end = new YoutubeItem(END_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/end")) {
