@@ -40,6 +40,14 @@ public class KeyEventHandler {
 																				boolean otherApp,
 																				IntObjectFunction<KeyEvent, Boolean> defaultHandler) {
 		Log.i((activity == null) ? "Media: " : "Activity: ", event);
+		if (activity == null) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(cb.getMediaLib().getContext());
+				if (a != null) activity = a;
+			} catch (Throwable ignore) {
+				// No UI/activity (media service only)
+			}
+		}
 
 		if (event.isCanceled()) {
 			worker = null;
@@ -65,6 +73,8 @@ public class KeyEventHandler {
 
 		var action = event.getAction();
 		if (action == ACTION_MULTIPLE) {
+			if ((activity == null) && dblClickAction.getHandler().requiresActivity())
+				return defaultHandler.apply(code, event);
 			Log.i(k, " key double click");
 			performAction(dblClickAction, cb, activity, uptimeMillis(), otherApp);
 			return true;
@@ -78,9 +88,17 @@ public class KeyEventHandler {
 
 		if (((clickAction == dblClickAction) && (clickAction == longClickAction)) ||
 				((dblClickAction == Action.NONE) && (longClickAction == Action.NONE))) {
+			if ((activity == null) && clickAction.getHandler().requiresActivity())
+				return defaultHandler.apply(code, event);
 			Log.i(k, " key click");
 			performAction(clickAction, cb, activity, uptimeMillis(), otherApp);
 			return true;
+		}
+
+		if ((activity == null) && (clickAction.getHandler().requiresActivity()
+				|| dblClickAction.getHandler().requiresActivity()
+				|| longClickAction.getHandler().requiresActivity())) {
+			return defaultHandler.apply(code, event);
 		}
 
 		worker = new Worker(cb, activity, k, clickAction, dblClickAction, longClickAction, otherApp);
