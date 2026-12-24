@@ -849,6 +849,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput) {
+		VoiceCue.preload();
 		FutureSupplier<int[]> check =
 				isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
 						getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
@@ -1219,6 +1220,64 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 	}
 
+	private static final class VoiceCue {
+		private static android.media.SoundPool pool;
+		private static int startId;
+		private static int successId;
+		private static int failId;
+		private static boolean ready;
+		private static final java.util.Set<Integer> loaded = new java.util.HashSet<>();
+		private static int pendingId;
+
+		private static synchronized void ensureLoaded() {
+			if (ready) return;
+			try {
+				android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+						.setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+						.setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+						.build();
+				pool = new android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(attrs).build();
+				pool.setOnLoadCompleteListener((p, sampleId, status) -> {
+					synchronized (VoiceCue.class) {
+						if (status == 0) {
+							loaded.add(sampleId);
+							if (pendingId == sampleId) {
+								pendingId = 0;
+								p.play(sampleId, 1f, 1f, 1, 0, 1f);
+							}
+						}
+					}
+				});
+				android.content.Context ctx = me.aap.utils.app.App.get();
+				startId = pool.load(ctx, R.raw.voice_start, 1);
+				successId = pool.load(ctx, R.raw.voice_success, 1);
+				failId = pool.load(ctx, R.raw.voice_fail, 1);
+				ready = true;
+			} catch (Throwable ignore) {
+			}
+		}
+
+		static void preload() { ensureLoaded(); }
+		static void playStart() { play(startId); }
+		static void playSuccess() { play(successId); }
+		static void playFail() { play(failId); }
+
+		private static synchronized void play(int id) {
+			try {
+				ensureLoaded();
+				if ((pool == null) || (id == 0)) return;
+				if (!loaded.contains(id)) {
+					pendingId = id;
+					return;
+				}
+				int r = pool.play(id, 1f, 1f, 1, 0, 1f);
+				Log.d("VoiceCue play id=", id, " r=", r);
+			} catch (Throwable ignore) {
+				Log.d(ignore, "VoiceCue play failed");
+			}
+		}
+	}
+
 	private final class SpeechListener implements RecognitionListener {
 		private final Promise<List<String>> promise;
 		private final boolean textInput;
@@ -1266,6 +1325,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onReadyForSpeech(Bundle params) {
+			VoiceCue.playStart();
 			getContextMenu().show(b -> {
 				Context ctx = getContext();
 				DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -1316,7 +1376,9 @@ public class MainActivityDelegate extends ActivityDelegate
 		@Override
 		public void onResults(Bundle b) {
 			List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-			if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
+			boolean ok = (r != null) && !r.isEmpty();
+			if (ok) text.setText(r.get(0));
+			if (ok) VoiceCue.playSuccess(); else VoiceCue.playFail();
 			postDelayed(MainActivityDelegate.this::hideActiveMenu, 1000);
 			promise.complete(r);
 		}
@@ -1331,6 +1393,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		public void onError(int error) {
 			String msg = "Speech recognition failed with error code " + error;
 			Log.e(msg);
+			VoiceCue.playFail();
 			promise.completeExceptionally(new IOException(msg));
 			hideActiveMenu();
 
