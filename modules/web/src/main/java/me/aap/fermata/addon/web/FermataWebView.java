@@ -68,12 +68,30 @@ public class FermataWebView extends WebView
 
 	public FermataWebView(Context context, AttributeSet attrs) {
 		super(context, attrs);
-		isCar = BuildConfig.AUTO && MainActivityDelegate.get(context).isCarActivityNotMirror();
+		boolean car = false;
+		if (BuildConfig.AUTO) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(context);
+				car = (a != null) && a.isCarActivityNotMirror();
+			} catch (Throwable ignore) {
+				car = true;
+			}
+		}
+		isCar = car;
 	}
 
 	public FermataWebView(Context context, AttributeSet attrs, int defStyleAttr) {
 		super(context, attrs, defStyleAttr);
-		isCar = BuildConfig.AUTO && MainActivityDelegate.get(context).isCarActivityNotMirror();
+		boolean car = false;
+		if (BuildConfig.AUTO) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(context);
+				car = (a != null) && a.isCarActivityNotMirror();
+			} catch (Throwable ignore) {
+				car = true;
+			}
+		}
+		isCar = car;
 	}
 
 	@SuppressLint("SetJavaScriptEnabled")
@@ -99,7 +117,11 @@ public class FermataWebView extends WebView
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
 
 		addon.getPreferenceStore().addBroadcastListener(this);
-		getActivity().onSuccess(a -> a.addBroadcastListener(this));
+		try {
+			getActivity().onSuccess(a -> a.addBroadcastListener(this));
+		} catch (Throwable ignore) {
+			// No activity context (background resume)
+		}
 
 		setDesktopMode(addon, false);
 		setForceDark(addon, false);
