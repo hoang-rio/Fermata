@@ -46,7 +46,7 @@ public enum Action {
 	VOLUME_DOWN(R.string.action_vol_down, new VolumeHandler(ADJUST_LOWER)),
 	VOLUME_MUTE_UNMUTE(R.string.action_vol_mute_unmute, new VolumeHandler(ADJUST_TOGGLE_MUTE)),
 	ACTIVATE_VOICE_CTRL(R.string.action_activate_voice_ctrl,
-			m(cb -> cb.getAssistant().startVoiceAssistant())),
+			a(a -> a.getMediaSessionCallback().getAssistant().startVoiceAssistant())),
 	MENU(R.string.action_menu, a(a -> a.getNavBarMediator().showMenu(a))),
 	CP_MENU(R.string.action_cp_menu, a(a -> {
 		var cp = a.getControlPanel();
@@ -96,6 +96,10 @@ public enum Action {
 
 	public interface Handler {
 		void handle(MediaSessionCallback cb, @Nullable MainActivityDelegate a, long timestamp);
+
+		default boolean requiresActivity() {
+			return false;
+		}
 	}
 
 	private interface MediaHandler extends Handler {
@@ -115,6 +119,11 @@ public enum Action {
 		default void handle(MediaSessionCallback cb, @Nullable MainActivityDelegate a,
 												long timestamp) {
 			if (a != null) handle(a);
+		}
+
+		@Override
+		default boolean requiresActivity() {
+			return true;
 		}
 	}
 
