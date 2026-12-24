@@ -117,10 +117,8 @@ public class FermataWebView extends WebView
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
 
 		addon.getPreferenceStore().addBroadcastListener(this);
-		try {
+		if (hasActivity()) {
 			getActivity().onSuccess(a -> a.addBroadcastListener(this));
-		} catch (Throwable ignore) {
-			// No activity context (background resume)
 		}
 
 		setDesktopMode(addon, false);
@@ -390,7 +388,7 @@ public class FermataWebView extends WebView
 	}
 
 	public void hideKeyboard() {
-		if (!BuildConfig.AUTO) return;
+		if (!BuildConfig.AUTO || !hasActivity()) return;
 		getActivity().onSuccess(a -> a.getAppActivity().stopInput());
 	}
 
@@ -432,8 +430,20 @@ public class FermataWebView extends WebView
 		return super.onInterceptTouchEvent(ev);
 	}
 
+	private boolean hasActivity() {
+		try {
+			return MainActivityDelegate.get(getContext()) != null;
+		} catch (Throwable ignore) {
+			return false;
+		}
+	}
+
 	private FutureSupplier<MainActivityDelegate> getActivity() {
-		return MainActivityDelegate.getActivityDelegate(getContext());
+		try {
+			return MainActivityDelegate.getActivityDelegate(getContext());
+		} catch (Throwable ex) {
+			return me.aap.utils.async.Completed.failed(ex);
+		}
 	}
 
 	static final class UserAgent {

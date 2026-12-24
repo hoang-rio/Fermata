@@ -317,9 +317,8 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 				android.widget.FrameLayout fs = new android.widget.FrameLayout(ctx.getApplicationContext());
 				w.init(this, new YoutubeWebClient(), new me.aap.fermata.addon.web.FermataChromeClient(w, fs));
 				backgroundWebView = w;
-				w.loadUrl("https://m.youtube.com");
-				w.post(() -> w.reopen(v));
-				me.aap.utils.log.Log.i("YouTube background resume started: ", v.url());
+				me.aap.utils.log.Log.i("YouTube background resume loading: ", v.url());
+				w.reopen(v);
 			} catch (Throwable ex) {
 				me.aap.utils.log.Log.e(ex, "Failed to resume YouTube in background");
 			}

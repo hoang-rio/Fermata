@@ -303,8 +303,10 @@ public class YoutubeWebView extends FermataWebView {
 		}
 		// Leaving the video within the page (e.g. YouTube's own back button) leaves it like goBack(),
 		// even though YouTube keeps playing it as a muted preview
-		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
-		if ((cb.getEngine() instanceof YoutubeMediaEngine eng) && (eng.getWebView() == this)) cb.onStop();
+		MainActivityDelegate a = null;
+		try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+		MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
+		if ((cb != null) && (cb.getEngine() instanceof YoutubeMediaEngine eng) && (eng.getWebView() == this)) cb.onStop();
 	}
 
 	@Override
