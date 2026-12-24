@@ -86,7 +86,12 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	protected FermataJsInterface createJsInterface() {
-		MainActivityDelegate a = MainActivityDelegate.get(getContext());
+		MainActivityDelegate a = null;
+		try {
+			a = MainActivityDelegate.get(getContext());
+		} catch (Throwable ignore) {
+			// No activity context (background resume)
+		}
 		me.aap.fermata.media.service.MediaSessionCallback cb;
 		me.aap.fermata.media.lib.MediaLib lib;
 		if (a != null) {
