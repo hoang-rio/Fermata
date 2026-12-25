@@ -35,6 +35,8 @@ public interface MainActivityPrefs
 	int CLOCK_POS_LEFT = 1;
 	int CLOCK_POS_RIGHT = 2;
 	int CLOCK_POS_CENTER = 3;
+	int AA_MODE_MEDIA = 0;
+	int AA_MODE_FULLSCREEN = 1;
 
 	Pref<Supplier<String>> MIRROR_START_APP = Pref.s("MIRROR_START_APP", "");
 	Pref<IntSupplier> AA_CORNER_RADIUS_PERCENT = Pref.i("AA_CORNER_RADIUS_PERCENT", 100);
@@ -84,6 +86,7 @@ public interface MainActivityPrefs
 	Pref<DoubleSupplier> CONTROL_PANEL_SIZE_AA = AUTO ? Pref.f("CONTROL_PANEL_SIZE_AA", 1f) : null;
 	Pref<DoubleSupplier> TEXT_ICON_SIZE_AA = AUTO ? Pref.f("TEXT_ICON_SIZE_AA", 1f) : null;
 	Pref<BooleanSupplier> GRID_VIEW_AA = AUTO ? Pref.b("GRID_VIEW_AA", false) : null;
+	Pref<IntSupplier> AA_LAUNCH_MODE = AUTO ? Pref.i("AA_LAUNCH_MODE", AA_MODE_FULLSCREEN) : null;
 
 	static MainActivityPrefs get() {
 		return MainActivityDelegate.Prefs.instance;

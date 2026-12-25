@@ -225,6 +225,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		getPrefs().addBroadcastListener(this);
+		if (me.aap.fermata.BuildConfig.AUTO) me.aap.fermata.auto.AaMode.apply(getContext());
 		int navId;
 		int fragmentId;
 
@@ -812,7 +813,9 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public OverlayMenu createMenu(View anchor) {
-		return findViewById(R.id.context_menu);
+		me.aap.utils.ui.menu.OverlayMenuView m = findViewById(R.id.context_menu);
+		m.setAnchor(anchor);
+		return m;
 	}
 
 	public OverlayMenu getContextMenu() {
@@ -1073,6 +1076,9 @@ public class MainActivityDelegate extends ActivityDelegate
 			}
 		} else if (prefs.contains(BRIGHTNESS)) {
 			if (isVideoMode()) setBrightness(getPrefs().getBrightnessPref());
+		} else if (me.aap.fermata.BuildConfig.AUTO && prefs.contains(MainActivityPrefs.AA_LAUNCH_MODE)) {
+			me.aap.fermata.auto.AaMode.apply(getContext());
+			android.widget.Toast.makeText(getContext(), me.aap.fermata.R.string.aa_launch_mode_next_connection, android.widget.Toast.LENGTH_SHORT).show();
 		} else if (prefs.contains(VOICE_CONTROl_ENABLED)) {
 			if (!getPrefs().getVoiceControlEnabledPref()) {
 				getPrefs().applyBooleanPref(VOICE_CONTROl_FB, false);
