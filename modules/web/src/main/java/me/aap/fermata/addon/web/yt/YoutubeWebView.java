@@ -300,8 +300,16 @@ public class YoutubeWebView extends FermataWebView {
 				"if (v != null) { v.muted = false; }");
 	}
 
+	private String loadingWatchId;
+	private volatile String lastKnownUrl;
+
+	String getLastKnownUrl() {
+		return lastKnownUrl;
+	}
+
 	@Override
 	protected void urlChanged(String url) {
+		lastKnownUrl = url;
 		if (YoutubeUrls.isVideoUrl(url)) {
 			// Another video opened before the reopened one started
 			if ((reopening != null) &&
@@ -309,6 +317,11 @@ public class YoutubeWebView extends FermataWebView {
 			if (voiceOpenedNeedsUnmute) {
 				voiceOpenedNeedsUnmute = false;
 				injectVoiceUnmuteOnGesture();
+			}
+			String id = YoutubeUrls.videoId(url);
+			if ((id != null) && !id.equals(loadingWatchId)) {
+				loadingWatchId = id;
+				showLoading();
 			}
 			return;
 		}
@@ -322,6 +335,7 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	protected void pageLoaded(String uri) {
+		lastKnownUrl = uri;
 		if (homeAsFirstPage && YoutubeUrls.isHomeUrl(uri)) {
 			homeAsFirstPage = false;
 			clearHistory();
@@ -366,7 +380,8 @@ public class YoutubeWebView extends FermataWebView {
 				"    e = " + JS_VIDEO_PAUSED + ";\n" +
 				"  }\n" +
 				"  v.fermataPlaying = (e === " + JS_VIDEO_PLAYING + ");\n" +
-				"  " + JS_EVENT + "(e, (e === " + JS_VIDEO_ENDED + ") ? fermataVideoUrl() : v.currentSrc);\n" +
+				"  var u = fermataVideoUrl() || v.currentSrc;\n" +
+				"  " + JS_EVENT + "(e, u);\n" +
 				"}\n" +
 				"function attachVideoListeners(v) {\n" +
 				"  if (v.getAttribute('FermataAttached') === 'true') return;\n" +
@@ -387,6 +402,7 @@ public class YoutubeWebView extends FermataWebView {
 				"  });\n" +
 				"  v.addEventListener('timeupdate', function(e) {\n" +
 				"    if (isPreview(v) || v.fermataStopped) return;\n" +
+				"    if (!v.paused && !v.ended && !v.fermataPlaying) videoEvent(v, " + JS_VIDEO_PLAYING + ");\n" +
 				"    var t = Math.floor(v.currentTime);\n" +
 				"    if ((t % 5 != 0) || (t === v.fermataProgress)) return;\n" +
 				"    v.fermataProgress = t;\n" +
@@ -550,7 +566,26 @@ public class YoutubeWebView extends FermataWebView {
 		prevNext(true);
 	}
 
+	public void showLoading() {
+		post(() -> {
+			try {
+				MainActivityDelegate a = null;
+				try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+				if (a != null) {
+					me.aap.utils.async.Promise<?> p = new me.aap.utils.async.Promise<>();
+					a.setContentLoading(p);
+					postDelayed(() -> p.complete(null), 8000);
+				}
+				me.aap.fermata.media.service.MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
+				if ((cb != null) && (cb.getEngine() instanceof YoutubeMediaEngine eng) && (eng.getWebView() == this))
+					cb.onEngineBuffering(eng, -1);
+			} catch (Throwable ignore) {
+			}
+		});
+	}
+
 	private void prevNext(boolean next) {
+		showLoading();
 		evaluateJavascript(String.format(java.util.Locale.ROOT, """
 				(function() {
 				  const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
@@ -706,7 +741,7 @@ public class YoutubeWebView extends FermataWebView {
 						p.complete(0L);
 					}
 				});
-		return p;
+		return p.timeout(2000).ifFail(err -> 0L);
 	}
 
 	void setPosition(long position) {
@@ -739,7 +774,7 @@ public class YoutubeWebView extends FermataWebView {
 						p.complete(1f);
 					}
 				});
-		return p;
+		return p.timeout(2000).ifFail(err -> 1f);
 	}
 
 	void setSpeed(float speed) {
@@ -761,12 +796,22 @@ public class YoutubeWebView extends FermataWebView {
 			// evaluateJavascript() returns its result as JSON, so a string comes quoted and escaped
 			try {
 				Object v = new JSONTokener(json).nextValue();
-				p.complete((v instanceof String) ? (String) v : null);
+				String t = (v instanceof String) ? ((String) v).trim() : null;
+				String raw = t;
+				if ((t != null) && (t.isEmpty() || t.startsWith("http://") || t.startsWith("https://")
+						|| t.startsWith("m.youtube.") || t.startsWith("www.youtube.")
+						|| "YouTube".equals(t) || "- YouTube".equals(t))) t = null;
+				Log.d("YT title: raw=", raw, " resolved=", t, " url=", getUrl());
+				p.complete(t);
 			} catch (JSONException ex) {
-				p.complete(json);
+				String t = (json == null) ? null : json.trim();
+				if ((t != null) && (t.startsWith("http://") || t.startsWith("https://")
+						|| t.startsWith("\"http") || t.startsWith("m.youtube.") || t.startsWith("www.youtube."))) t = null;
+				Log.d("YT title parse err: raw=", json, " resolved=", t, " url=", getUrl());
+				p.complete(t);
 			}
 		});
-		return p;
+		return p.timeout(2000).ifFail(err -> null);
 	}
 
 	void setScale(YoutubeAddon.VideoScale scale) {
