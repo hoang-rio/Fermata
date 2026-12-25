@@ -125,23 +125,31 @@ public class YoutubeWebView extends FermataWebView {
 		voiceOpenedPendingFullscreen = true;
 		voiceOpenedNeedsUnmute = true;
 		String js = "(function(){" +
-				"if(window.__fermataAutoOpenFirst)return;" +
-				"window.__fermataAutoOpenFirst=true;" +
+				"var id=String(Date.now())+Math.random();" +
+				"window.__fermataAutoOpenId=id;" +
+				"window.__fermataAutoOpenCancel=function(){window.__fermataAutoOpenId=null;};" +
 				"var tries=0;" +
 				"function pick(){" +
+				"if(window.__fermataAutoOpenId!==id) return;" +
+				"if(!/\\/results(\\?|$|\\/)/.test(location.pathname+location.search)){window.__fermataAutoOpenId=null;return;}" +
 				"var a=document.querySelector('ytm-video-with-context-renderer a[href*=\"/watch?v=\"]')" +
 				"||document.querySelector('ytm-compact-video-renderer a[href*=\"/watch?v=\"]')" +
 				"||document.querySelector('ytm-video-card-renderer a[href*=\"/watch?v=\"]')" +
 				"||document.querySelector('a.media-item-thumbnail-container[href*=\"/watch?v=\"]')" +
 				"||document.querySelector('a.compact-media-item-image[href*=\"/watch?v=\"]')" +
 				"||document.querySelector('a#video-title[href*=\"/watch?v=\"]');" +
-				"if(a&&a.href){window.__fermataAutoOpenFirst=false;a.click();return;}" +
-				"if(tries++<40){setTimeout(pick,250);}else{window.__fermataAutoOpenFirst=false;}" +
+				"if(a&&a.href){window.__fermataAutoOpenId=null;a.click();return;}" +
+				"if(tries++<40){setTimeout(pick,250);}else{window.__fermataAutoOpenId=null;}" +
 				"}" +
 				"pick();" +
 				"})();";
 		Log.d("Voice search: opening first YouTube video result");
 		evaluateJavascript(js, null);
+	}
+
+	private void cancelAutoOpenFirstVideo() {
+		autoOpenFirstVideo = false;
+		evaluateJavascript("if(window.__fermataAutoOpenCancel){window.__fermataAutoOpenCancel();}else{window.__fermataAutoOpenId=null;}", null);
 	}
 
 	private void injectVoiceUnmuteOnGesture() {
@@ -182,7 +190,7 @@ public class YoutubeWebView extends FermataWebView {
 	public void loadUrl(@NonNull String url) {
 		if ((url.startsWith("http://") || url.startsWith("https://"))
 				&& !YoutubeUrls.isSearchResultsUrl(url)) {
-			autoOpenFirstVideo = false;
+			cancelAutoOpenFirstVideo();
 		}
 		if (YoutubeUrls.isSearchResultsUrl(url)) {
 			voiceOpenedPendingFullscreen = false;
@@ -202,7 +210,7 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	public void goBack() {
-		autoOpenFirstVideo = false;
+		cancelAutoOpenFirstVideo();
 		voiceOpenedPendingFullscreen = false;
 		voiceOpenedNeedsUnmute = false;
 		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
@@ -289,8 +297,7 @@ public class YoutubeWebView extends FermataWebView {
 				"  document.querySelector('.html5-video-player');\n" +
 				pause +
 				"try { if ((p != null) && p.unMute) p.unMute(); } catch (e) {}\n" +
-				"try { if ((p != null) && p.setVolume) p.setVolume(100); } catch (e) {}\n" +
-				"if (v != null) { v.muted = false; v.volume = 1; }");
+				"if (v != null) { v.muted = false; }");
 	}
 
 	@Override
@@ -299,6 +306,10 @@ public class YoutubeWebView extends FermataWebView {
 			// Another video opened before the reopened one started
 			if ((reopening != null) &&
 					!YoutubeUrls.videoId(url).equals(YoutubeUrls.videoId(reopening.url()))) reopening = null;
+			if (voiceOpenedNeedsUnmute) {
+				voiceOpenedNeedsUnmute = false;
+				injectVoiceUnmuteOnGesture();
+			}
 			return;
 		}
 		// Leaving the video within the page (e.g. YouTube's own back button) leaves it like goBack(),
@@ -456,7 +467,7 @@ public class YoutubeWebView extends FermataWebView {
 				YoutubeSponsorBlock.getConfigJson(getAddon().getPreferenceStore()) + ");", null);
 	}
 
-	void enterPseudoFullScreen() {
+	public void enterPseudoFullScreen() {
 		Log.d("Voice search: enterPseudoFullScreen");
 		evaluateJavascript("(function(){" +
 				"if(window.__fermataPseudoFS) return;" +
@@ -473,7 +484,7 @@ public class YoutubeWebView extends FermataWebView {
 				"})();", null);
 	}
 
-	void exitPseudoFullScreen() {
+	public void exitPseudoFullScreen() {
 		Log.d("Voice search: exitPseudoFullScreen");
 		evaluateJavascript("(function(){" +
 				"window.__fermataPseudoFS=false;" +
