@@ -166,6 +166,10 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 			cb.onEngineBuffering(this, -1);
 			web.next();
 		} else if (source == prev) {
+			if (web.isPreviousDisabledAfterResume()) {
+				cb.onEnginePrepared(this);
+				return;
+			}
 			cb.onEngineBuffering(this, -1);
 			web.prev();
 		} else {
@@ -417,7 +421,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		@NonNull
 		@Override
 		public FutureSupplier<PlayableItem> getPrevPlayable() {
-			return completed(prev);
+			return completed(web.isPreviousDisabledAfterResume() ? null : prev);
 		}
 
 		@NonNull
