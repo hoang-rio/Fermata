@@ -43,6 +43,12 @@ public class OverlayMenuView extends ScrollView implements OverlayMenu {
 
 	@Nullable
 	MenuBuilder builder;
+	@Nullable
+	private View anchor;
+
+	public void setAnchor(@Nullable View anchor) {
+		this.anchor = anchor;
+	}
 
 	public OverlayMenuView(Context ctx, AttributeSet attrs) {
 		super(ctx, attrs, androidx.appcompat.R.attr.popupMenuStyle);
@@ -67,6 +73,23 @@ public class OverlayMenuView extends ScrollView implements OverlayMenu {
 		ActivityDelegate.get(getContext()).setActiveMenu(this);
 		this.builder = builder;
 		setVisibility(VISIBLE);
+		View anchor = this.anchor;
+		if (anchor != null) {
+			post(() -> {
+				View parent = (View) getParent();
+				if (parent == null) return;
+				int[] aLoc = new int[2];
+				int[] pLoc = new int[2];
+				anchor.getLocationOnScreen(aLoc);
+				parent.getLocationOnScreen(pLoc);
+				float x = aLoc[0] - pLoc[0];
+				float y = aLoc[1] - pLoc[1] + anchor.getHeight();
+				float maxX = Math.max(0, parent.getWidth() - getWidth());
+				float maxY = Math.max(0, parent.getHeight() - getHeight());
+				setX(Math.max(0, Math.min(x, maxX)));
+				setY(Math.max(0, Math.min(y, maxY)));
+			});
+		}
 
 		ViewGroup g = builder.view;
 		builder.consumer.apply(builder).main().onSuccess(ignore -> {
@@ -119,6 +142,7 @@ public class OverlayMenuView extends ScrollView implements OverlayMenu {
 		View f = builder.focus;
 		builder.cleanUp();
 		builder = null;
+		anchor = null;
 		setVisibility(GONE);
 		a.setActiveMenu(null);
 		if (ch != null) ch.menuClosed(this);

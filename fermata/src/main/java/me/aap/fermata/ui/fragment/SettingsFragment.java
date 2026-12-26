@@ -710,6 +710,15 @@ public class SettingsFragment extends MainActivityFragment
 
 	private void addAAInterface(MainActivityDelegate a, PreferenceSet ps) {
 		if (BuildConfig.AUTO) {
+			ps.addListPref(o -> {
+				o.store = MainActivityPrefs.get();
+				o.pref = MainActivityPrefs.AA_LAUNCH_MODE;
+				o.title = R.string.aa_launch_mode;
+				o.subtitle = R.string.aa_launch_mode_sub;
+				o.formatSubtitle = true;
+				o.values = new int[]{R.string.aa_launch_mode_media, R.string.aa_launch_mode_fullscreen};
+				o.valuesMap = new int[]{MainActivityPrefs.AA_MODE_MEDIA, MainActivityPrefs.AA_MODE_FULLSCREEN};
+			});
 			if (!a.isCarActivityNotMirror()) {
 				ps.addButton(o -> {
 					o.title = R.string.mirror_start_app;

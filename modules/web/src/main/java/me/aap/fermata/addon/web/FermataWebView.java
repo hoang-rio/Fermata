@@ -68,12 +68,30 @@ public class FermataWebView extends WebView
 
 	public FermataWebView(Context context, AttributeSet attrs) {
 		super(context, attrs);
-		isCar = BuildConfig.AUTO && MainActivityDelegate.get(context).isCarActivityNotMirror();
+		boolean car = false;
+		if (BuildConfig.AUTO) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(context);
+				car = (a != null) && a.isCarActivityNotMirror();
+			} catch (Throwable ignore) {
+				car = true;
+			}
+		}
+		isCar = car;
 	}
 
 	public FermataWebView(Context context, AttributeSet attrs, int defStyleAttr) {
 		super(context, attrs, defStyleAttr);
-		isCar = BuildConfig.AUTO && MainActivityDelegate.get(context).isCarActivityNotMirror();
+		boolean car = false;
+		if (BuildConfig.AUTO) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(context);
+				car = (a != null) && a.isCarActivityNotMirror();
+			} catch (Throwable ignore) {
+				car = true;
+			}
+		}
+		isCar = car;
 	}
 
 	@SuppressLint("SetJavaScriptEnabled")
@@ -99,7 +117,9 @@ public class FermataWebView extends WebView
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
 
 		addon.getPreferenceStore().addBroadcastListener(this);
-		getActivity().onSuccess(a -> a.addBroadcastListener(this));
+		if (hasActivity()) {
+			getActivity().onSuccess(a -> a.addBroadcastListener(this));
+		}
 
 		setDesktopMode(addon, false);
 		setForceDark(addon, false);
@@ -368,7 +388,7 @@ public class FermataWebView extends WebView
 	}
 
 	public void hideKeyboard() {
-		if (!BuildConfig.AUTO) return;
+		if (!BuildConfig.AUTO || !hasActivity()) return;
 		getActivity().onSuccess(a -> a.getAppActivity().stopInput());
 	}
 
@@ -410,8 +430,20 @@ public class FermataWebView extends WebView
 		return super.onInterceptTouchEvent(ev);
 	}
 
+	private boolean hasActivity() {
+		try {
+			return MainActivityDelegate.get(getContext()) != null;
+		} catch (Throwable ignore) {
+			return false;
+		}
+	}
+
 	private FutureSupplier<MainActivityDelegate> getActivity() {
-		return MainActivityDelegate.getActivityDelegate(getContext());
+		try {
+			return MainActivityDelegate.getActivityDelegate(getContext());
+		} catch (Throwable ex) {
+			return me.aap.utils.async.Completed.failed(ex);
+		}
 	}
 
 	static final class UserAgent {

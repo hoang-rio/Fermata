@@ -57,13 +57,20 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	private YoutubeItem current;
 	private String qualityUrl;
 	private boolean ignorePause;
+	private volatile String lastGoodTitle;
 
-	public YoutubeMediaEngine(YoutubeWebView web, MainActivityDelegate a) {
+	public YoutubeMediaEngine(YoutubeWebView web, MediaSessionCallback cb, MediaLib lib) {
 		this.web = web;
-		cb = a.getMediaSessionCallback();
-		mediaRoot = new ExtRoot("youtube", a.getLib());
-		next = new YoutubeItem(NEXT_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/next"));
-		prev = new YoutubeItem(PREV_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/prev"));
+		this.cb = cb;
+		mediaRoot = new ExtRoot("youtube", lib);
+		next = new YoutubeItem(NEXT_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/next")) {
+			@Override
+			public FutureSupplier<Long> getDuration() { return completed(0L); }
+		};
+		prev = new YoutubeItem(PREV_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/prev")) {
+			@Override
+			public FutureSupplier<Long> getDuration() { return completed(0L); }
+		};
 		end = new YoutubeItem(END_ID, mediaRoot, GenericFileSystem.getInstance().create("http://youtube.com/end")) {
 			@NonNull
 			@Override
@@ -74,6 +81,12 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	}
 
 	void playing(String url) {
+		web.post(() -> {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
+				if (a != null) a.setContentLoading(me.aap.utils.async.Completed.completedVoid());
+			} catch (Throwable ignore) {}
+		});
 		// A video reopened paused while something else is playing (e.g. music in Fermata): leave that
 		// playback alone and only pause the video, which then plays when it's started from the page
 		if (web.isReopeningPaused() && cb.isPlaying() && (cb.getEngine() != this)) {
@@ -101,7 +114,13 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 					"})();");
 		}
 
+		if (url == null) url = "";
 		if (url.startsWith("blob:")) url = url.substring(5);
+		String watch = web.getLastKnownUrl();
+		if ((watch != null) && YoutubeUrls.isVideoUrl(watch)) url = watch;
+		String newId = YoutubeUrls.videoId(url);
+		String oldId = (current instanceof Current c) ? YoutubeUrls.videoId(c.watchUrl) : null;
+		if ((newId != null) && !newId.equals(oldId)) lastGoodTitle = null;
 		current = new Current(url);
 		if (!web.getAddon().autoHighestQuality()) {
 			qualityUrl = null;
@@ -144,8 +163,14 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	@Override
 	public void prepare(PlayableItem source) {
 		if (source == next) {
+			cb.onEngineBuffering(this, -1);
 			web.next();
 		} else if (source == prev) {
+			if (web.isPreviousDisabledAfterResume()) {
+				cb.onEnginePrepared(this);
+				return;
+			}
+			cb.onEngineBuffering(this, -1);
 			web.prev();
 		} else {
 			cb.onEnginePrepared(this);
@@ -318,6 +343,17 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		}
 
 		@Override
+		@NonNull
+		public String getName() {
+			String n = super.getName();
+			if (n == null) return "YouTube";
+			String t = n.trim();
+			if (t.startsWith("http://") || t.startsWith("https://") || t.startsWith("m.youtube.") || t.startsWith("www.youtube.")
+					|| t.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) return "YouTube";
+			return n;
+		}
+
+		@Override
 		public boolean isSeekable() {
 			return true;
 		}
@@ -345,10 +381,47 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	private final class Current extends YoutubeItem {
 		private final String watchUrl;
-
 		public Current(String url) {
 			super(CURRENT_ID, mediaRoot, GenericFileSystem.getInstance().create(url));
 			this.watchUrl = url;
+		}
+
+		private static boolean isBadTitle(String t) {
+			if (t == null) return true;
+			String s = t.trim();
+			return s.isEmpty() || s.startsWith("http://") || s.startsWith("https://")
+					|| s.startsWith("m.youtube.") || s.startsWith("www.youtube.")
+					|| "YouTube".equals(s) || "- YouTube".equals(s)
+					|| s.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+		}
+
+		private FutureSupplier<String> resolveTitle(boolean fallbackToYoutube) {
+			return web.getVideoTitle().then(t -> {
+				Log.d("YT resolveTitle: title=", t, " lastGood=", lastGoodTitle, " watchUrl=", watchUrl);
+				if (!isBadTitle(t)) {
+					lastGoodTitle = t.trim();
+					return completed(lastGoodTitle);
+				}
+				if (lastGoodTitle != null) return completed(lastGoodTitle);
+				return completed(fallbackToYoutube ? "YouTube" : null);
+			});
+		}
+
+		@Override
+		protected FutureSupplier<String> buildTitle() {
+			return resolveTitle(true);
+		}
+
+		@NonNull
+		@Override
+		public FutureSupplier<PlayableItem> getNextPlayable() {
+			return completed(next);
+		}
+
+		@NonNull
+		@Override
+		public FutureSupplier<PlayableItem> getPrevPlayable() {
+			return completed(web.isPreviousDisabledAfterResume() ? null : prev);
 		}
 
 		@NonNull
@@ -359,9 +432,10 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 			if (!isValidVideoId(vid)) vid = null;
 			final String id = vid;
 			final String thumbUri = (id == null) ? null : "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
-			FutureSupplier<String> getTitle = web.getVideoTitle();
+			FutureSupplier<String> getTitle = resolveTitle(false);
 			FutureSupplier<android.graphics.Bitmap> getThumb = loadThumb(thumbUri);
 			return web.getDuration().then(dur -> getTitle.then(title -> getThumb.map(bmp -> {
+				Log.d("YT loadMeta: title=", title, " dur=", dur, " id=", id, " watchUrl=", watchUrl);
 				MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
 				b.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title);
 				b.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
@@ -414,18 +488,6 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 				}
 			}, "yt-thumb").start();
 			return p;
-		}
-
-		@NonNull
-		@Override
-		public FutureSupplier<PlayableItem> getPrevPlayable() {
-			return completed(prev);
-		}
-
-		@NonNull
-		@Override
-		public FutureSupplier<PlayableItem> getNextPlayable() {
-			return completed(next);
 		}
 	}
 }

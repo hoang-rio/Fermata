@@ -31,8 +31,11 @@ public class FermataWebClient extends WebViewClientCompat {
 		if (loading != null) {
 			loading.accept(true);
 		} else {
-			MainActivityDelegate.getActivityDelegate(view.getContext())
-					.onSuccess(a -> a.setContentLoading(new Promise<>()));
+			MainActivityDelegate a = getDelegate(view);
+			if (a != null) a.setContentLoading(new Promise<>());
+		}
+		if ((view instanceof me.aap.fermata.addon.web.yt.YoutubeWebView yv) && (url != null) && url.contains("/watch")) {
+			yv.showLoading();
 		}
 		super.onPageStarted(view, url, favicon);
 	}
@@ -40,19 +43,36 @@ public class FermataWebClient extends WebViewClientCompat {
 	@Override
 	public void onPageFinished(WebView view, String url) {
 		FermataWebView v = (FermataWebView) view;
-		FutureSupplier<MainActivityDelegate> f =
-				MainActivityDelegate.getActivityDelegate(v.getContext());
-		f.onSuccess(a -> a.setContentLoading(Completed.completedVoid()));
+		MainActivityDelegate a = getDelegate(v);
 
 		if (loading != null) {
 			loading.accept(false);
 			loading = null;
 		}
 
+		if (a != null) {
+			boolean ytWatch = (v instanceof me.aap.fermata.addon.web.yt.YoutubeWebView)
+					&& (url != null) && url.contains("/watch");
+			if (ytWatch) {
+				Promise<?> p = new Promise<>();
+				a.setContentLoading(p);
+				v.postDelayed(() -> p.complete(null), 8000);
+			} else {
+				a.setContentLoading(Completed.completedVoid());
+			}
+		}
 		super.onPageFinished(view, url);
-		((FermataWebView) view).hideKeyboard();
+		v.hideKeyboard();
 		v.pageLoaded(url);
-		f.onSuccess(a -> a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED));
+		if (a != null) a.fireBroadcastEvent(FRAGMENT_CONTENT_CHANGED);
+	}
+
+	private static MainActivityDelegate getDelegate(WebView view) {
+		try {
+			return MainActivityDelegate.get(view.getContext());
+		} catch (Throwable ignore) {
+			return null;
+		}
 	}
 
 	@Override

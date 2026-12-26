@@ -1008,9 +1008,16 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onEngineBuffering(MediaEngine engine, int percent) {
-		if (isPlaying()) return;
+		if (isPlaying() && (engine != this.engine)) return;
+		long pos = 0;
+		float speed = 1.0f;
+		PlaybackStateCompat cur = session.getController().getPlaybackState();
+		if (cur != null) {
+			pos = cur.getPosition();
+			speed = cur.getPlaybackSpeed();
+		}
 		PlaybackStateCompat state = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
-				.setState(STATE_BUFFERING, 0, 1.0f).build();
+				.setState(STATE_BUFFERING, pos, speed).build();
 		setPlaybackState(state);
 	}
 
@@ -1106,7 +1113,29 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			assertNotNull(md);
 		} else {
 			MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
-			b.putString(METADATA_KEY_DISPLAY_TITLE, i.getResource().getName());
+			String name = i.getName();
+			if ((name != null) && (name.startsWith("http://") || name.startsWith("https://")
+					|| name.startsWith("m.youtube.") || name.startsWith("www.youtube.")
+					|| name.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+					|| "YouTube".equals(name))) name = "";
+			MediaMetadataCompat cur = session.getController().getMetadata();
+			if (name == null || name.isEmpty()) {
+				String prev = (cur != null) ? cur.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null;
+				if (prev == null || prev.isEmpty() || "YouTube".equals(prev) || prev.startsWith("http://") || prev.startsWith("https://"))
+					prev = (cur != null) ? cur.getString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE) : null;
+				if (prev != null && !prev.isEmpty() && !"YouTube".equals(prev) && !prev.startsWith("http://") && !prev.startsWith("https://"))
+					name = prev;
+			}
+			b.putString(METADATA_KEY_DISPLAY_TITLE, name);
+			if (name != null) b.putString(MediaMetadataCompat.METADATA_KEY_TITLE, name);
+			if (cur != null) {
+				long dur = cur.getLong(MediaMetadataCompat.METADATA_KEY_DURATION);
+				if (dur > 0) b.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, dur);
+				android.graphics.Bitmap art = cur.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART);
+				if (art != null) b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art);
+				String artUri = cur.getString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI);
+				if (artUri != null) b.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, artUri);
+			}
 			md = b.build();
 			update.set(m -> engine.getPosition().main().onSuccess(position -> {
 				if (getCurrentItem() != i) return;

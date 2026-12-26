@@ -8,4 +8,9 @@
     <string name="aa_rail_toggle">Hiện hoặc ẩn thanh Android Auto</string>
     <string name="aa_compact_controls">Gộp các nút điều khiển toàn màn hình vào một nút menu</string>
     <string name="aa_rail_start_collapsed">Thu gọn thanh bên Android Auto khi mở toàn màn hình</string>
+    <string name="aa_launch_mode">Chế độ hoạt động</string>
+    <string name="aa_launch_mode_sub">Chế độ hiện tại: %s\nĐa phương tiện: dùng song song với bản đồ, có thể tự mở lại trong nền.\nToàn màn hình (Kiểu bản đồ): tự mở lại toàn màn hình khi khởi động Android Auto và thay thế ứng dụng bản đồ.</string>
+    <string name="aa_launch_mode_media">Đa phương tiện</string>
+    <string name="aa_launch_mode_fullscreen">Toàn màn hình (Kiểu bản đồ)</string>
+    <string name="aa_launch_mode_next_connection">Cài đặt sẽ có hiệu lực ở lần kết nối Android Auto tiếp theo</string>
 </resources>

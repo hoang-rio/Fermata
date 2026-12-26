@@ -225,6 +225,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		getPrefs().addBroadcastListener(this);
+		if (me.aap.fermata.BuildConfig.AUTO) me.aap.fermata.auto.AaMode.apply(getContext());
 		int navId;
 		int fragmentId;
 
@@ -812,7 +813,9 @@ public class MainActivityDelegate extends ActivityDelegate
 
 	@Override
 	public OverlayMenu createMenu(View anchor) {
-		return findViewById(R.id.context_menu);
+		me.aap.utils.ui.menu.OverlayMenuView m = findViewById(R.id.context_menu);
+		m.setAnchor(anchor);
+		return m;
 	}
 
 	public OverlayMenu getContextMenu() {
@@ -865,6 +868,9 @@ public class MainActivityDelegate extends ActivityDelegate
 			String lang = (locale == null) ? getPrefs().getVoiceControlLang(this) : locale;
 			Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
 			i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+			i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+			i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+			i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
 			i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
 			i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
 			speechListener = new SpeechListener(p, textInput);
@@ -1073,6 +1079,9 @@ public class MainActivityDelegate extends ActivityDelegate
 			}
 		} else if (prefs.contains(BRIGHTNESS)) {
 			if (isVideoMode()) setBrightness(getPrefs().getBrightnessPref());
+		} else if (me.aap.fermata.BuildConfig.AUTO && prefs.contains(MainActivityPrefs.AA_LAUNCH_MODE)) {
+			me.aap.fermata.auto.AaMode.apply(getContext());
+			android.widget.Toast.makeText(getContext(), me.aap.fermata.R.string.aa_launch_mode_next_connection, android.widget.Toast.LENGTH_SHORT).show();
 		} else if (prefs.contains(VOICE_CONTROl_ENABLED)) {
 			if (!getPrefs().getVoiceControlEnabledPref()) {
 				getPrefs().applyBooleanPref(VOICE_CONTROl_FB, false);
@@ -1279,11 +1288,26 @@ public class MainActivityDelegate extends ActivityDelegate
 	}
 
 	private final class SpeechListener implements RecognitionListener {
+		private static final long NO_SPEECH_TIMEOUT_MS = 8000;
+		private static final long END_OF_SPEECH_TIMEOUT_MS = 4000;
+		private static final long STOP_LISTENING_GRACE_MS = 1500;
 		private final Promise<List<String>> promise;
 		private final boolean textInput;
 		private final SpeechRecognizer recognizer;
 		private final MaterialTextView text;
 		private PlaybackStateCompat playbackState;
+		private List<String> lastResults;
+		private boolean done;
+
+		private final Runnable noSpeechTimeout = () -> {
+			Log.d("Voice control: no speech timeout");
+			requestStopListening();
+			scheduleFinalize();
+		};
+		private final Runnable finalizeTimeout = () -> {
+			Log.d("Voice control: finalize timeout, hasPartial=", (lastResults != null));
+			finishWithLastResult();
+		};
 
 		private SpeechListener(Promise<List<String>> promise, boolean textInput) {
 			this.promise = promise;
@@ -1307,9 +1331,11 @@ public class MainActivityDelegate extends ActivityDelegate
 				playbackState = null;
 			}
 			recognizer.startListening(i);
+			scheduleNoSpeechTimeout();
 		}
 
 		void destroy() {
+			clearTimeouts();
 			MediaSessionCallback cb = getMediaSessionCallback();
 			PlaybackStateCompat state = cb.getPlaybackState();
 			if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
@@ -1318,7 +1344,8 @@ public class MainActivityDelegate extends ActivityDelegate
 				}
 			}
 			playbackState = null;
-			recognizer.destroy();
+			try { recognizer.cancel(); } catch (Throwable ignore) {}
+			try { recognizer.destroy(); } catch (Throwable ignore) {}
 			promise.cancel();
 			if (speechListener == this) speechListener = null;
 		}
@@ -1375,8 +1402,14 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onResults(Bundle b) {
+			if (done || promise.isDone()) return;
 			List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
 			boolean ok = (r != null) && !r.isEmpty();
+			if (ok) lastResults = r;
+			else r = lastResults;
+			ok = (r != null) && !r.isEmpty();
+			done = true;
+			clearTimeouts();
 			if (ok) text.setText(r.get(0));
 			if (ok) VoiceCue.playSuccess(); else VoiceCue.playFail();
 			postDelayed(MainActivityDelegate.this::hideActiveMenu, 1000);
@@ -1385,16 +1418,33 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onPartialResults(Bundle b) {
+			if (done || promise.isDone()) return;
 			List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-			if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
+			if ((r != null) && !r.isEmpty()) {
+				lastResults = r;
+				text.setText(r.get(0));
+				scheduleNoSpeechTimeout();
+			}
 		}
 
 		@Override
 		public void onError(int error) {
-			String msg = "Speech recognition failed with error code " + error;
-			Log.e(msg);
+			if (done || promise.isDone()) return;
+			Log.e("Speech recognition failed with error code " + error);
+			if (shouldUsePartialResult(error) && (lastResults != null) && !lastResults.isEmpty()) {
+				Log.d("Voice control: using partial result after error ", error);
+				done = true;
+				clearTimeouts();
+				text.setText(lastResults.get(0));
+				VoiceCue.playSuccess();
+				postDelayed(MainActivityDelegate.this::hideActiveMenu, 1000);
+				promise.complete(lastResults);
+				return;
+			}
+			done = true;
+			clearTimeouts();
 			VoiceCue.playFail();
-			promise.completeExceptionally(new IOException(msg));
+			promise.completeExceptionally(new IOException("Speech recognition failed with error code " + error));
 			hideActiveMenu();
 
 			if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
@@ -1404,6 +1454,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onBeginningOfSpeech() {
+			scheduleNoSpeechTimeout();
 		}
 
 		@Override
@@ -1416,10 +1467,69 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onEndOfSpeech() {
+			Log.d("Voice control: end of speech");
+			scheduleEndOfSpeechTimeout();
 		}
 
 		@Override
 		public void onEvent(int eventType, Bundle params) {
+		}
+
+		private void scheduleNoSpeechTimeout() {
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(noSpeechTimeout);
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(finalizeTimeout);
+			me.aap.utils.app.App.get().getHandler().postDelayed(noSpeechTimeout, NO_SPEECH_TIMEOUT_MS);
+		}
+
+		private void scheduleEndOfSpeechTimeout() {
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(noSpeechTimeout);
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(finalizeTimeout);
+			me.aap.utils.app.App.get().getHandler().postDelayed(finalizeTimeout, END_OF_SPEECH_TIMEOUT_MS);
+		}
+
+		private void scheduleFinalize() {
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(finalizeTimeout);
+			me.aap.utils.app.App.get().getHandler().postDelayed(finalizeTimeout, STOP_LISTENING_GRACE_MS);
+		}
+
+		private void requestStopListening() {
+			try {
+				recognizer.stopListening();
+			} catch (Throwable ex) {
+				Log.d(ex, "Voice control: stopListening failed");
+				finishWithLastResult();
+			}
+		}
+
+		private void finishWithLastResult() {
+			if (done || promise.isDone()) return;
+			if ((lastResults != null) && !lastResults.isEmpty()) {
+				done = true;
+				clearTimeouts();
+				text.setText(lastResults.get(0));
+				VoiceCue.playSuccess();
+				postDelayed(MainActivityDelegate.this::hideActiveMenu, 1000);
+				promise.complete(lastResults);
+				return;
+			}
+			done = true;
+			clearTimeouts();
+			VoiceCue.playFail();
+			promise.completeExceptionally(new IOException("Speech recognition timed out"));
+			hideActiveMenu();
+		}
+
+		private void clearTimeouts() {
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(noSpeechTimeout);
+			me.aap.utils.app.App.get().getHandler().removeCallbacks(finalizeTimeout);
+		}
+
+		private boolean shouldUsePartialResult(int error) {
+			return (error == SpeechRecognizer.ERROR_NO_MATCH)
+					|| (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+					|| (error == SpeechRecognizer.ERROR_NETWORK)
+					|| (error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+					|| (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
 		}
 	}
 }

@@ -15,8 +15,10 @@ import java.util.List;
 import me.aap.fermata.FermataApplication;
 import me.aap.fermata.addon.AddonInfo;
 import me.aap.fermata.addon.FermataAddon;
+import me.aap.fermata.addon.FermataMediaServiceAddon;
 import me.aap.fermata.addon.web.R;
 import me.aap.fermata.addon.web.WebBrowserAddon;
+import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.MainActivityPrefs;
 import me.aap.utils.function.BooleanSupplier;
 import me.aap.utils.function.IntSupplier;
@@ -33,7 +35,7 @@ import me.aap.utils.ui.fragment.ActivityFragment;
  */
 @Keep
 @SuppressWarnings("unused")
-public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener {
+public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener, FermataMediaServiceAddon {
 	@NonNull
 	private static final AddonInfo info = FermataAddon.findAddonInfo(YoutubeAddon.class.getName());
 	public static final int YT_DARK_MODE_DISABLED = 0;
@@ -61,6 +63,8 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private static final Pref<BooleanSupplier> YT_PAUSE_ON_LEAVE = Pref.b("YT_PAUSE_ON_LEAVE", !AUTO);
 	private static final Pref<BooleanSupplier> YT_VOICE_OPEN_FIRST_VIDEO = Pref.b("YT_VOICE_OPEN_FIRST_VIDEO", false);
 	private boolean ignorePrefChange;
+	private volatile MediaSessionCallback serviceCallback;
+	private volatile YoutubeWebView backgroundWebView;
 
 	@IdRes
 	@Override
@@ -265,6 +269,60 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 
 	boolean youtubePlayerControls() {
 		return getPreferenceStore().getBooleanPref(YT_PLAYER_CONTROLS);
+	}
+
+	MediaSessionCallback getServiceCallback() {
+		return serviceCallback;
+	}
+
+	YoutubeWebView getBackgroundWebView() {
+		return backgroundWebView;
+	}
+
+	void clearBackgroundWebView(YoutubeWebView w) {
+		if (backgroundWebView == w) backgroundWebView = null;
+	}
+
+	@Override
+	public void onServiceCreate(MediaSessionCallback cb) {
+		serviceCallback = cb;
+		maybeResumeInBackground(cb);
+	}
+
+	@Override
+	public void onServiceDestroy(MediaSessionCallback cb) {
+		if (serviceCallback == cb) serviceCallback = null;
+		YoutubeWebView w = backgroundWebView;
+		backgroundWebView = null;
+		if (w != null) {
+			new android.os.Handler(android.os.Looper.getMainLooper()).post(w::destroy);
+		}
+	}
+
+	private void maybeResumeInBackground(MediaSessionCallback cb) {
+		if (!me.aap.fermata.BuildConfig.AUTO) return;
+		if (cb.getEngine() instanceof YoutubeMediaEngine) return;
+		if (backgroundWebView != null) return;
+		if (!getPreferenceStore().getBooleanPref(YT_RESUME_LAST)) return;
+		if (!getPreferenceStore().getBooleanPref(YT_AUTO_PLAY_ON_RESUME)) return;
+		YoutubeWebView.Video v = getLastVideo(true);
+		if (v == null) return;
+		android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+		h.post(() -> {
+			try {
+				if (backgroundWebView != null) return;
+				if (cb.getEngine() instanceof YoutubeMediaEngine) return;
+				android.content.Context ctx = cb.getMediaLib().getContext();
+				YoutubeWebView w = new YoutubeWebView(ctx.getApplicationContext());
+				android.widget.FrameLayout fs = new android.widget.FrameLayout(ctx.getApplicationContext());
+				w.init(this, new YoutubeWebClient(), new me.aap.fermata.addon.web.FermataChromeClient(w, fs));
+				backgroundWebView = w;
+				me.aap.utils.log.Log.i("YouTube background resume loading: ", v.url());
+				w.reopen(v);
+			} catch (Throwable ex) {
+				me.aap.utils.log.Log.e(ex, "Failed to resume YouTube in background");
+			}
+		});
 	}
 
 	boolean autoHighestQualityChanged(List<Pref<?>> prefs) {
