@@ -43,6 +43,9 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 	private static final Set<String> DEFAULT_URLS = new HashSet<>(Arrays.asList(DEFAULT_URL, DEFAULT_URL + '/'));
 	private static final Pref<LongSupplier> RESUME_POS = Pref.l("YT_RESUME_POS", 0L);
 	private boolean playOnResume;
+	private YoutubeWebView adoptedWebView;
+	private android.widget.FrameLayout adoptedHolder;
+	private YoutubeWebView bgWarmupSource;
 
 	@Override
 	public int getFragmentId() {
@@ -68,22 +71,58 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 		MainActivityDelegate.getActivityDelegate(view.getContext()).onSuccess(a -> {
 			YoutubeWebView wv = a.findViewById(R.id.ytWebView);
 			YoutubeWebView bg = addon.getBackgroundWebView();
-			if (bg != null) {
-				addon.clearBackgroundWebView(bg);
-				// Keep background webview for now; UI uses normal webview to avoid layout/scale issues.
-			}
+			Log.i("[YT-BG-HANDOFF] onViewCreated uiWv=", System.identityHashCode(wv), " bgWv=", (bg == null ? null : System.identityHashCode(bg)), " bgUrl=", (bg == null ? null : bg.getUrl()), " isCar=", a.isCarActivity(), " stateUrl=", url, " pause=", pause);
+
 			VideoView videoView = a.findViewById(R.id.ytVideoView);
 			YoutubeWebClient webClient = new YoutubeWebClient();
+
+			if (bg != null) {
+				// PoC option 2: keep bg webview detached (audio continues), warm up UI webview then swap.
+				addon.clearBackgroundWebView(bg);
+				bgWarmupSource = bg;
+				Log.i("[YT-BG-HANDOFF] warming UI from detached bg webview (no reparent) bgWv=", System.identityHashCode(bg), " url=", bg.getUrl());
+
+				YoutubeChromeClient chromeClient = new YoutubeChromeClient(wv, videoView);
+				wv.init(addon, webClient, chromeClient);
+				registerListeners(a);
+
+				String bgUrl = bg.getUrl();
+				if (bgUrl == null) {
+					YoutubeWebView.Video last = addon.getLastVideo(a.isCarActivity());
+					bgUrl = (last != null) ? last.url() : null;
+				}
+				final String u = bgUrl;
+				bg.getPosition().onSuccess(bgPos -> {
+					if (getContext() == null) return;
+					long p = (bgPos == null) ? 0 : bgPos;
+					me.aap.utils.app.App.get().getHandler().post(() -> {
+						try {
+							if (getContext() == null) return;
+							YoutubeWebView ui = getWebView();
+							if (ui == null) return;
+							ui.setSuppressUnmute(true);
+							ui.markWarmupFromBackground(bg, p);
+							ui.reopen(new YoutubeWebView.Video(u, p, true));
+							Log.i("[YT-BG-HANDOFF] UI warmup started uiWv=", System.identityHashCode(ui), " pos=", p, " url=", u);
+						} catch (Throwable ex) {
+							Log.e(ex, "[YT-BG-HANDOFF] failed to start UI warmup");
+						}
+					});
+				}).onFailure(ex -> Log.e(ex, "[YT-BG-HANDOFF] failed to get bg position for warmup"));
+				return;
+			}
+
 			YoutubeChromeClient chromeClient = new YoutubeChromeClient(wv, videoView);
 			wv.init(addon, webClient, chromeClient);
 			registerListeners(a);
 			YoutubeWebView.Video v = (state != null) ? new YoutubeWebView.Video(url, pos, !pause) :
 					a.isCarActivity() ? YoutubeWebView.takeOverVideo(a.getMediaSessionCallback(), wv) : null;
+			Log.i("[YT-BG-HANDOFF] takeover video from callback=", v);
 			if ((v == null) && (state == null)) {
 				// Fresh start, e.g. the process was killed after Android Auto disconnected
 				v = addon.getLastVideo(a.isCarActivity());
 				if (v != null) {
-					Log.i("Resuming the last video: ", v.url());
+					Log.i("[YT-BG-HANDOFF] Resuming the last video: ", v.url(), " pos=", v.position(), " play=", v.playing());
 					// A car screen opening shouldn't start playing by itself unless enabled by the user
 					if (a.isCarActivity() && !addon.autoPlayOnResume())
 						v = new YoutubeWebView.Video(v.url(), v.position(), false, v.left());
@@ -91,7 +130,10 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 			}
 			YoutubeWebView.Video video = v;
 			wv.loadUrl(DEFAULT_URL);
-			if ((video != null) && !DEFAULT_URL.equals(video.url())) a.post(() -> wv.reopen(video));
+			if ((video != null) && !DEFAULT_URL.equals(video.url())) {
+				Log.i("[YT-BG-HANDOFF] reopening video in UI webview url=", video.url(), " pos=", video.position(), " play=", video.playing());
+				a.post(() -> wv.reopen(video));
+			}
 		});
 	}
 
@@ -119,6 +161,58 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 
 	@Override
 	public void onDestroyView() {
+		YoutubeWebView web = getWebView();
+		boolean warmupPending = (web != null) && (web.getWarmupBgSource() != null);
+		Log.i("[YT-BG-HANDOFF] YoutubeFragment.onDestroyView web=", System.identityHashCode(web), " adopted=", (adoptedWebView != null), " adoptedHolder=", (adoptedHolder != null), " warmupBg=", (bgWarmupSource != null), " warmupPending=", warmupPending);
+		if (bgWarmupSource != null) {
+			if (warmupPending) {
+				// Warmup was not committed - keep background webview alive for continued playback.
+				Log.i("[YT-BG-HANDOFF] onDestroyView: warmup pending, keeping bg webview alive bgWv=", System.identityHashCode(bgWarmupSource));
+				try { if (web != null) web.clearWarmupBgSource(); } catch (Throwable ignore) {}
+				try { if (web != null) web.setSuppressUnmute(false); } catch (Throwable ignore) {}
+			} else {
+				// Swap already committed; engine owns bg destruction.
+				Log.i("[YT-BG-HANDOFF] onDestroyView: warmup already committed, not destroying bgWv=", System.identityHashCode(bgWarmupSource));
+			}
+			bgWarmupSource = null;
+		}
+		if (adoptedWebView != null && web == adoptedWebView) {
+			try {
+				MainActivityDelegate a = MainActivityDelegate.get(requireContext());
+				MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : null;
+				MediaEngine eng = (cb != null) ? cb.getEngine() : null;
+				boolean keep = eng instanceof YoutubeMediaEngine;
+				Log.i("[YT-BG-HANDOFF] onDestroyView adopted web keep=", keep, " eng=", eng);
+				if (keep) {
+					if (adoptedHolder != null) {
+						android.view.View root = (a != null) ? a.getAppActivity().findViewById(android.R.id.content) : null;
+						if (root != null && adoptedHolder.getParent() == root) {
+							adoptedHolder.setVisibility(View.GONE);
+							Log.i("[YT-BG-HANDOFF] keeping holder attached to activity root");
+						} else {
+							if (adoptedHolder.getParent() instanceof ViewGroup p) p.removeView(adoptedHolder);
+							adoptedHolder.setVisibility(View.GONE);
+						}
+						if (getAddon() instanceof YoutubeAddon addon) addon.setBackgroundWebView(adoptedWebView, adoptedHolder);
+						Log.i("[YT-BG-HANDOFF] adopted holder returned to background web=", System.identityHashCode(adoptedWebView));
+					} else {
+						ViewGroup parent = (ViewGroup) adoptedWebView.getParent();
+						if (parent != null) parent.removeView(adoptedWebView);
+						if (getAddon() instanceof YoutubeAddon addon) addon.setBackgroundWebView(adoptedWebView);
+						Log.i("[YT-BG-HANDOFF] adopted webview returned to background web=", System.identityHashCode(adoptedWebView));
+					}
+					adoptedWebView = null;
+					adoptedHolder = null;
+					unregisterListeners(MainActivityDelegate.get(requireContext()));
+					super.onDestroyView();
+					return;
+				}
+			} catch (Throwable ex) {
+				Log.e(ex, "[YT-BG-HANDOFF] failed to return adopted webview to background");
+			}
+			adoptedWebView = null;
+			adoptedHolder = null;
+		}
 		unregisterListeners(MainActivityDelegate.get(requireContext()));
 		super.onDestroyView();
 	}
@@ -136,10 +230,14 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 
 	@Override
 	public void onPause() {
-		if ((getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave()) {
+		boolean pauseOnLeave = (getAddon() instanceof YoutubeAddon addon) && addon.pauseOnLeave();
+		Log.i("[YT-BG-HANDOFF] YoutubeFragment.onPause pauseOnLeave=", pauseOnLeave);
+		if (pauseOnLeave) {
 			MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {
 				FermataServiceUiBinder b = a.getMediaServiceBinder();
+				Log.i("[YT-BG-HANDOFF] YoutubeFragment.onPause check cur=", b.getCurrentItem(), " playing=", b.isPlaying());
 				if (YoutubeMediaEngine.isYoutubeItem(b.getCurrentItem()) && b.isPlaying()) {
+					Log.i("[YT-BG-HANDOFF] YoutubeFragment.onPause -> callback.onPause() (pauseOnLeave)");
 					b.getMediaSessionCallback().onPause();
 					playOnResume = true;
 				} else {
@@ -152,6 +250,7 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 
 	@Override
 	public void onResume() {
+		Log.i("[YT-BG-HANDOFF] YoutubeFragment.onResume playOnResume=", playOnResume);
 		super.onResume();
 		if (!playOnResume) return;
 		playOnResume = false;
@@ -235,6 +334,7 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 
 	@Nullable
 	protected YoutubeWebView getWebView() {
+		if (adoptedWebView != null) return adoptedWebView;
 		View v = getView();
 		return (v != null) ? v.findViewById(R.id.ytWebView) : null;
 	}

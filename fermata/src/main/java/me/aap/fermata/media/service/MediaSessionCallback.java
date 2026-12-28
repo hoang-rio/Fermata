@@ -256,7 +256,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			@Override
 			public void onReceive(Context context, Intent intent) {
 				if (ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-					Log.i("Received ACTION_AUDIO_BECOMING_NOISY event");
+					Log.i("[YT-BG-HANDOFF] ACTION_AUDIO_BECOMING_NOISY -> onPause() eng=", getEngine(), " src=", getEngine() == null ? null : getEngine().getSource());
 					onPause();
 				}
 			}
@@ -271,7 +271,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 				@Override
 				protected void onQueryComplete(int token, Object cookie, Cursor c) {
 					int connection = getCarConnection(c);
-					if ((carConnection != 0) && (connection == 0)) onPause();
+					Log.i("[YT-BG-HANDOFF] Car connection query: ", carConnection, " -> ", connection, " eng=", getEngine(), " src=", getEngine() == null ? null : getEngine().getSource(), " state=", getPlaybackState().getState());
+					if ((carConnection != 0) && (connection == 0)) {
+						Log.i("[YT-BG-HANDOFF] Car disconnected -> onPause()");
+						onPause();
+					}
 					carConnection = connection;
 				}
 			};
@@ -648,9 +652,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	public void onPause() {
 		PlayableItem i;
 		MediaEngine eng = getEngine();
+		Log.i("[YT-BG-HANDOFF] onPause() eng=", eng, " engClass=", (eng == null) ? null : eng.getClass().getName(), " src=", (eng == null) ? null : eng.getSource(), " state=", getPlaybackState().getState(), " car=", carConnection);
+		Log.i("[YT-BG-HANDOFF] onPause stack\n", android.util.Log.getStackTraceString(new Throwable("onPause")));
 		if ((eng == null) || ((i = eng.getSource()) == null)) return;
 
 		if (!eng.canPause()) {
+			Log.i("[YT-BG-HANDOFF] onPause() -> onStop() because engine cannot pause");
 			onStop();
 			return;
 		}
@@ -667,11 +674,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onStop() {
+		Log.i("[YT-BG-HANDOFF] onStop() public", " eng=", getEngine(), " src=", getEngine() == null ? null : getEngine().getSource(), " state=", getPlaybackState().getState());
+		Log.i("[YT-BG-HANDOFF] onStop stack\n", android.util.Log.getStackTraceString(new Throwable("onStop")));
 		onStop(true);
 	}
 
 	private FutureSupplier<?> onStop(boolean setPosition) {
 		MediaEngine eng = getEngine();
+		Log.i("[YT-BG-HANDOFF] onStop(setPosition=", setPosition, ") eng=", eng, " engClass=", (eng == null) ? null : eng.getClass().getName(), " src=", (eng == null) ? null : eng.getSource());
 
 		if (setPosition && (eng != null)) {
 			PlayableItem i = eng.getSource();
@@ -706,6 +716,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	// Fermata's car screen is no longer visible
 	public void onCarScreenLeft() {
+		Log.i("[YT-BG-HANDOFF] onCarScreenLeft car=", carConnection, " eng=", getEngine(), " src=", getEngine() == null ? null : getEngine().getSource(), " state=", getPlaybackState().getState());
 		onCarScreenShown();
 		// The screen is also left when the car disconnects: give Android Auto time to report it
 		carScreenLeft = () -> {
@@ -719,12 +730,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			// Only while Android Auto is projecting: the screen is also left when it disconnects. The state
 			// is kept up to date off the main thread, from Android Auto's connection broadcasts.
 			if (carConnection != 2) return;
+			Log.i("[YT-BG-HANDOFF] handing back to previous media app");
 			PreviousMediaApp.handBack(lib.getContext(), lib.getPrefs());
 		};
 		App.get().getHandler().postDelayed(carScreenLeft, 2000);
 	}
 
 	public void onCarScreenShown() {
+		Log.i("[YT-BG-HANDOFF] onCarScreenShown car=", carConnection, " pendingHandBack=", carScreenLeft != null);
 		if (carScreenLeft == null) return;
 		App.get().getHandler().removeCallbacks(carScreenLeft);
 		carScreenLeft = null;
@@ -1309,33 +1322,42 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	@Override
 	public void onAudioFocusChange(int focusChange) {
-		Log.i("Audio focus event received: ", focusChange);
+		MediaEngine eng = getEngine();
+		Log.i("[YT-BG-HANDOFF] Audio focus change: ", focusChange, " eng=", eng, " engClass=", (eng == null) ? null : eng.getClass().getName(), " src=", (eng == null) ? null : eng.getSource(), " isPlaying=", isPlaying(), " playOnAudioFocus=", playOnAudioFocus, " isMuted=", isMuted, " car=", carConnection);
 
 		switch (focusChange) {
 			case AUDIOFOCUS_GAIN:
 				if (playOnAudioFocus) {
+					Log.i("[YT-BG-HANDOFF] Audio focus gain -> onPlay()");
 					playOnAudioFocus = false;
 					onPlay();
 				} else if (isMuted) {
 					isMuted = false;
-					var eng = getEngine();
-					if (eng != null) eng.unmute(getContext());
+					var e = getEngine();
+					Log.i("[YT-BG-HANDOFF] Audio focus gain -> unmute");
+					if (e != null) e.unmute(getContext());
 				}
 				break;
 			case AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+				Log.i("[YT-BG-HANDOFF] Audio focus duck (ignored)");
 				break;
 			case AUDIOFOCUS_LOSS_TRANSIENT:
 				if (!isPlaying()) return;
-				var eng = getEngine();
-				if ((eng != null) && eng.muteOnTransientFocusLoss()) {
+				var e = getEngine();
+				if ((e != null) && e.muteOnTransientFocusLoss()) {
 					isMuted = true;
-					eng.mute(getContext());
+					Log.i("[YT-BG-HANDOFF] Audio focus transient loss -> mute");
+					e.mute(getContext());
 					return;
 				}
+				Log.i("[YT-BG-HANDOFF] Audio focus transient loss -> pause path");
 			default:
 				if (isPlaying()) {
 					playOnAudioFocus = true;
+					Log.i("[YT-BG-HANDOFF] Audio focus loss/default -> onPause()");
 					onPause();
+				} else {
+					Log.i("[YT-BG-HANDOFF] Audio focus loss/default but not playing");
 				}
 
 				break;

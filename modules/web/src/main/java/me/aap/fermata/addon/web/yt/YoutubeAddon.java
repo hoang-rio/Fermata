@@ -65,6 +65,7 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private boolean ignorePrefChange;
 	private volatile MediaSessionCallback serviceCallback;
 	private volatile YoutubeWebView backgroundWebView;
+	private volatile android.widget.FrameLayout backgroundHolder;
 
 	@IdRes
 	@Override
@@ -279,8 +280,46 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 		return backgroundWebView;
 	}
 
+	android.widget.FrameLayout getBackgroundHolder() {
+		return backgroundHolder;
+	}
+
 	void clearBackgroundWebView(YoutubeWebView w) {
-		if (backgroundWebView == w) backgroundWebView = null;
+		if (backgroundWebView == w) {
+			backgroundWebView = null;
+			backgroundHolder = null;
+		}
+	}
+
+	void setBackgroundWebView(YoutubeWebView w) {
+		backgroundWebView = w;
+	}
+
+	void setBackgroundWebView(YoutubeWebView w, android.widget.FrameLayout holder) {
+		backgroundWebView = w;
+		backgroundHolder = holder;
+	}
+
+	void attachHolderToActivity(me.aap.fermata.ui.activity.MainActivityDelegate a) {
+		attachHolderToActivity(a, backgroundHolder);
+	}
+
+	void attachHolderToActivity(me.aap.fermata.ui.activity.MainActivityDelegate a, android.widget.FrameLayout holder) {
+		if ((holder == null) || (a == null)) return;
+		android.view.ViewGroup root = a.getAppActivity().findViewById(android.R.id.content);
+		if (root == null) return;
+		if (holder.getParent() == root) {
+			me.aap.utils.log.Log.i("[YT-BG-HANDOFF] bg holder already attached to activity root holder=", System.identityHashCode(holder));
+			return;
+		}
+		// If attached elsewhere, detach before attaching to root.
+		if (holder.getParent() instanceof android.view.ViewGroup old) old.removeView(holder);
+		holder.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+				android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+				android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+		holder.setVisibility(android.view.View.GONE);
+		root.addView(holder);
+		me.aap.utils.log.Log.i("[YT-BG-HANDOFF] attached bg holder to activity root holder=", System.identityHashCode(holder));
 	}
 
 	@Override
@@ -293,9 +332,16 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	public void onServiceDestroy(MediaSessionCallback cb) {
 		if (serviceCallback == cb) serviceCallback = null;
 		YoutubeWebView w = backgroundWebView;
+		android.widget.FrameLayout holder = backgroundHolder;
 		backgroundWebView = null;
+		backgroundHolder = null;
 		if (w != null) {
-			new android.os.Handler(android.os.Looper.getMainLooper()).post(w::destroy);
+			new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+				try {
+					if (holder != null && holder.getParent() instanceof android.view.ViewGroup p) p.removeView(holder);
+				} catch (Throwable ignore) {}
+				w.destroy();
+			});
 		}
 	}
 
@@ -313,11 +359,17 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 				if (backgroundWebView != null) return;
 				if (cb.getEngine() instanceof YoutubeMediaEngine) return;
 				android.content.Context ctx = cb.getMediaLib().getContext();
+				android.widget.FrameLayout holder = new android.widget.FrameLayout(ctx.getApplicationContext());
 				YoutubeWebView w = new YoutubeWebView(ctx.getApplicationContext());
+				holder.addView(w, new android.widget.FrameLayout.LayoutParams(
+						android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+						android.view.ViewGroup.LayoutParams.MATCH_PARENT));
 				android.widget.FrameLayout fs = new android.widget.FrameLayout(ctx.getApplicationContext());
-				w.init(this, new YoutubeWebClient(), new me.aap.fermata.addon.web.FermataChromeClient(w, fs));
+				w.init(this, new YoutubeWebClient(), new YoutubeChromeClient(w, fs));
 				backgroundWebView = w;
-				me.aap.utils.log.Log.i("YouTube background resume loading: ", v.url());
+				backgroundHolder = holder;
+				// Keep bg webview off-window: attaching an app-context webview to a window later breaks playback.
+				me.aap.utils.log.Log.i("[YT-BG-HANDOFF] YouTube background resume loading in detached holder: ", v.url());
 				w.reopen(v);
 			} catch (Throwable ex) {
 				me.aap.utils.log.Log.e(ex, "Failed to resume YouTube in background");

@@ -81,15 +81,22 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	}
 
 	void playing(String url) {
+		Log.i("[YT-BG-HANDOFF] engine.playing() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " cbEngine=", System.identityHashCode(cb.getEngine()), " cbPlaying=", cb.isPlaying(), " dataUrl=", url, " pageUrl=", web == null ? null : web.getUrl(), " reopeningPaused=", web != null && web.isReopeningPaused());
+		if (url != null) {
+			int dbg = url.indexOf("|dbg=");
+			if (dbg >= 0) url = url.substring(0, dbg);
+		}
 		web.post(() -> {
 			try {
 				MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
 				if (a != null) a.setContentLoading(me.aap.utils.async.Completed.completedVoid());
 			} catch (Throwable ignore) {}
 		});
+
 		// A video reopened paused while something else is playing (e.g. music in Fermata): leave that
 		// playback alone and only pause the video, which then plays when it's started from the page
 		if (web.isReopeningPaused() && cb.isPlaying() && (cb.getEngine() != this)) {
+			Log.i("[YT-BG-HANDOFF] engine.playing() ignored because reopeningPaused and another engine is playing");
 			web.videoPlaying();
 			return;
 		}
@@ -113,6 +120,19 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 					"setTimeout(function(){restore(document.querySelector('video'));clearInterval(t);window.__fermataSkipAd=false;},60000);" +
 					"})();");
 		}
+
+		// PoC option 2: UI warmup webview started playing -> keep muted, sync, then swap.
+		YoutubeWebView bg = (web != null) ? web.getWarmupBgSource() : null;
+		if (bg != null) {
+			Log.i("[YT-BG-HANDOFF] warmup UI playing (muted) bgWv=", System.identityHashCode(bg), " uiWv=", System.identityHashCode(web));
+			// Start sync once; keep returning to avoid normal engine activation (which would stop bg).
+			if (!web.isWarmupSyncScheduled()) {
+				web.setWarmupSyncScheduled(true);
+				scheduleWarmupSwap(bg, 0);
+			}
+			return;
+		}
+
 
 		if (url == null) url = "";
 		if (url.startsWith("blob:")) url = url.substring(5);
@@ -139,16 +159,112 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		cb.onEngineEnded(this);
 	}
 
+	private void scheduleWarmupSwap(YoutubeWebView bg, int attempt) {
+		if (web == null || bg == null) return;
+		Log.i("[YT-BG-HANDOFF] scheduleWarmupSwap posted attempt=", attempt);
+		me.aap.utils.app.App.get().getHandler().postDelayed(() -> {
+			try {
+				// If warmup was already cleared/committed, nothing to do.
+				YoutubeWebView bgNow = web.getWarmupBgSource();
+				if (bgNow == null) return;
+				if (bgNow != bg) return;
+				if (web.getWindowToken() == null && !web.isAttachedToWindow()) {
+					Log.i("[YT-BG-HANDOFF] warmup swap: UI webview detached, aborting attempt=", attempt);
+					return;
+				}
+				web.getPosition().onSuccess(uiPos -> bg.getPosition().onSuccess(bgPos -> web.post(() -> {
+					long ui = (uiPos == null) ? -1 : uiPos;
+					long bp = (bgPos == null) ? -1 : bgPos;
+					long target = bp;
+					if (target <= 0) target = web.getWarmupTargetPos();
+					long delta = (ui > 0 && target > 0) ? Math.abs(ui - target) : Long.MAX_VALUE;
+					Log.i("[YT-BG-HANDOFF] warmup swap attempt=", attempt, " uiPos=", ui, " bgPos=", bp, " target=", target, " delta=", delta);
+					boolean validTarget = target > 0;
+					boolean synced = validTarget && ui > 0 && delta <= 3000;
+					// Fast path: valid target + UI already playing -> do one seek pass then commit.
+					boolean ready = synced || (validTarget && attempt >= 1);
+					if (!validTarget && attempt < 3) {
+						Log.i("[YT-BG-HANDOFF] warmup swap: waiting for valid bg position attempt=", attempt);
+						scheduleWarmupSwap(bg, attempt + 1);
+						return;
+					}
+					if (validTarget && !ready) {
+						// keep UI muted, seek toward target, then commit on next pass
+						try {
+							web.loadUrl("javascript:(function(){" +
+									"var t=" + (target / 1000.0) + ";" +
+									"var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');" +
+									"var v=document.querySelector('video');" +
+									"if(v&&isFinite(v.duration)&&v.duration>0){" +
+									"  var d=v.duration; var cur=v.currentTime||0;" +
+									"  if(t>2 && t<d-2 && Math.abs(cur-t)>1.5){ try{v.currentTime=t;}catch(e){} }" +
+									"}" +
+									"try{if(p&&p.mute)p.mute();}catch(e){}" +
+									"if(v!=null){try{v.muted=true;v.play();}catch(e){}}" +
+									"})();");
+						} catch (Throwable ignore) {}
+						scheduleWarmupSwap(bg, attempt + 1);
+						return;
+					}
+					// swap now (ready or no valid target after retries / gave up)
+					Log.i("[YT-BG-HANDOFF] warmup swap: committing swap ready=", ready, " attempt=", attempt, " uiPos=", ui, " bgPos=", bp, " target=", target);
+					web.clearWarmupBgSource();
+					web.setSuppressUnmute(false);
+					try {
+						web.loadUrl("javascript:(function(){" +
+								"var t=" + ((target > 0 ? target : 0) / 1000.0) + ";" +
+								"var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');" +
+								"var v=document.querySelector('video');" +
+								"if(v&&isFinite(v.duration)&&v.duration>0){" +
+								"  var d=v.duration; var cur=v.currentTime||0;" +
+								"  if(t>2 && t<d-2 && Math.abs(cur-t)>1.5){ try{v.currentTime=t;}catch(e){} }" +
+								"}" +
+								"try{if(p&&p.unMute)p.unMute();}catch(e){}" +
+								"if(v!=null){try{v.muted=false;v.volume=1;v.play();}catch(e){}}" +
+								"})();");
+					} catch (Throwable ignore) {}
+					try { bg.pause(); } catch (Throwable ignore) {}
+					try { bg.stop(); } catch (Throwable ignore) {}
+					try { web.postDelayed(bg::destroy, 500); } catch (Throwable ignore) { try { bg.destroy(); } catch (Throwable ignore2) {} }
+					// Activate UI engine now that bg is stopped.
+					try { web.post(() -> YoutubeMediaEngine.this.playing(web.getUrl())); } catch (Throwable ignore) {}
+				})).onFailure(ex -> web.post(() -> {
+					Log.e(ex, "[YT-BG-HANDOFF] warmup swap: bg pos failed, committing");
+					web.clearWarmupBgSource();
+					web.setSuppressUnmute(false);
+					try {
+						web.loadUrl("javascript:(function(){" +
+								"var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');" +
+								"try{if(p&&p.unMute)p.unMute();}catch(e){}" +
+								"var v=document.querySelector('video'); if(v!=null){try{v.muted=false;v.volume=1;v.play();}catch(e){}}" +
+								"})();");
+					} catch (Throwable ignore) {}
+					try { bg.pause(); } catch (Throwable ignore) {}
+					try { bg.stop(); } catch (Throwable ignore) {}
+					try { web.post(bg::destroy); } catch (Throwable ignore) {}
+					try { web.post(() -> YoutubeMediaEngine.this.playing(web.getUrl())); } catch (Throwable ignore) {}
+				}))).onFailure(ex -> web.post(() -> {
+					Log.e(ex, "[YT-BG-HANDOFF] warmup swap: ui pos failed, retrying");
+					if (attempt < 10) scheduleWarmupSwap(bg, attempt + 1);
+				}));
+			} catch (Throwable ex) {
+				Log.e(ex, "[YT-BG-HANDOFF] warmup swap failed");
+			}
+		}, (attempt == 0) ? 250 : 350);
+	}
+
 	YoutubeWebView getWebView() {
 		return web;
 	}
 
 	void pageRemoved() {
+		Log.i("[YT-BG-HANDOFF] engine.pageRemoved eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " isCurrentEngine=", cb.getEngine() == this, " url=", web == null ? null : web.getUrl());
 		if (cb.getEngine() == this) cb.onStop();
 	}
 
 	void paused() {
 		// Only this page's playback: the video may be paused while another engine is playing
+		Log.i("[YT-BG-HANDOFF] engine.paused() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " isCurrentEngine=", cb.getEngine() == this, " ignorePause=", ignorePause, " cbPlaying=", cb.isPlaying(), " source=", getSource(), " url=", web == null ? null : web.getUrl());
 		if (cb.getEngine() != this) return;
 		ignorePause = true;
 		cb.onPause();

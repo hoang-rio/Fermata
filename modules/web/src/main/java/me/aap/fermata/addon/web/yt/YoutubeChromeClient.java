@@ -21,23 +21,40 @@ import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
  */
 public class YoutubeChromeClient extends FermataChromeClient {
 
-	public YoutubeChromeClient(FermataWebView web, VideoView videoView) {
-		super(web, videoView);
+	public YoutubeChromeClient(FermataWebView web, ViewGroup fullScreenView) {
+		super(web, fullScreenView);
 	}
 
 	@Override
 	public VideoView getFullScreenView() {
-		return (VideoView) super.getFullScreenView();
+		ViewGroup v = super.getFullScreenView();
+		return (v instanceof VideoView) ? (VideoView) v : null;
 	}
 
 	protected void addCustomView(View view) {
 		VideoView vv = getFullScreenView();
+		if (vv == null) {
+			ViewGroup fs = super.getFullScreenView();
+			if (fs != null) {
+				fs.addView(view, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+				fs.setVisibility(VISIBLE);
+			}
+			return;
+		}
 		((ViewGroup) vv.getChildAt(0)).addView(view, new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
 		vv.setVisibility(VISIBLE);
 	}
 
 	protected void removeCustomView(View view) {
 		VideoView vv = getFullScreenView();
+		if (vv == null) {
+			ViewGroup fs = super.getFullScreenView();
+			if (fs != null) {
+				fs.removeView(view);
+				fs.setVisibility(GONE);
+			}
+			return;
+		}
 		((ViewGroup) vv.getChildAt(0)).removeView(view);
 		vv.setVisibility(GONE);
 	}

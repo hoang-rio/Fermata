@@ -127,6 +127,7 @@ public class FermataWebView extends WebView
 
 	@Override
 	protected void onWindowVisibilityChanged(int visibility) {
+		me.aap.utils.log.Log.i("[YT-BG-HANDOFF] WebView.onWindowVisibilityChanged vis=", visibility, " auto=", BuildConfig.AUTO, " url=", getUrl(), " web=", System.identityHashCode(this));
 		if (!BuildConfig.AUTO) super.onWindowVisibilityChanged(visibility);
 		else if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE);
 	}

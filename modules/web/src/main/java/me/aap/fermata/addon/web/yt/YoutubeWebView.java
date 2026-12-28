@@ -272,6 +272,7 @@ public class YoutubeWebView extends FermataWebView {
 	void reopen(Video v) {
 		previousDisabledAfterResume = true;
 		String url = v.url();
+		Log.i("[YT-BG-HANDOFF] WebView.reopen() web=", System.identityHashCode(this), " url=", url, " pos=", v.position(), " play=", v.playing(), " lastKnownUrl=", lastKnownUrl);
 		if (YoutubeUrls.isVideoUrl(url)) {
 			reopening = v;
 			url = YoutubeUrls.withStartTime(url, v.position());
@@ -286,6 +287,55 @@ public class YoutubeWebView extends FermataWebView {
 
 	boolean isReopeningPaused() {
 		return (reopening != null) && !reopening.playing();
+	}
+
+	private volatile long handoffAdoptedAt;
+	private volatile YoutubeWebView warmupBgSource;
+	private volatile long warmupTargetPos;
+	private volatile boolean warmupSyncScheduled;
+
+	void markHandoffAdopted() {
+		handoffAdoptedAt = android.os.SystemClock.elapsedRealtime();
+		Log.i("[YT-BG-HANDOFF] markHandoffAdopted web=", System.identityHashCode(this), " at=", handoffAdoptedAt);
+	}
+
+	void markWarmupFromBackground(YoutubeWebView bg, long pos) {
+		warmupBgSource = bg;
+		warmupTargetPos = pos;
+		warmupSyncScheduled = false;
+		Log.i("[YT-BG-HANDOFF] markWarmupFromBackground ui=", System.identityHashCode(this), " bg=", System.identityHashCode(bg), " pos=", pos);
+	}
+
+	YoutubeWebView getWarmupBgSource() {
+		return warmupBgSource;
+	}
+
+	long getWarmupTargetPos() {
+		return warmupTargetPos;
+	}
+
+	void clearWarmupBgSource() {
+		warmupBgSource = null;
+		warmupSyncScheduled = false;
+	}
+
+	boolean isWarmupSyncScheduled() {
+		return warmupSyncScheduled;
+	}
+
+	void setWarmupSyncScheduled(boolean v) {
+		warmupSyncScheduled = v;
+	}
+
+	boolean consumeHandoffAutoResume() {
+		return false;
+	}
+
+	boolean isHandoffAutoResumeExpired() {
+		return false;
+	}
+
+	void clearHandoffResumeWatchdog() {
 	}
 
 	void setSuppressUnmute(boolean suppressUnmute) {
@@ -395,6 +445,9 @@ public class YoutubeWebView extends FermataWebView {
 				"  }\n" +
 				"  v.fermataPlaying = (e === " + JS_VIDEO_PLAYING + ");\n" +
 				"  var u = fermataVideoUrl() || v.currentSrc;\n" +
+				"  if (e === " + JS_VIDEO_PAUSED + " || e === " + JS_VIDEO_PLAYING + ") {\n" +
+				"    try { u = u + '|dbg=vs:' + document.visibilityState + ',hidden:' + document.hidden + ',focus:' + !!document.hasFocus() + ',ready:' + document.readyState; } catch(err) {}\n" +
+				"  }\n" +
 				"  " + JS_EVENT + "(e, u);\n" +
 				"}\n" +
 				"function attachVideoListeners(v) {\n" +
@@ -575,14 +628,21 @@ public class YoutubeWebView extends FermataWebView {
 
 
 	void play() {
-		loadUrl("javascript:var v = document.querySelector('video'); if (v != null) v.play();");
+		Log.i("[YT-BG-HANDOFF] WebView.play() web=", System.identityHashCode(this), " url=", getUrl());
+		loadUrl("javascript:(function(){" +
+				"var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');" +
+				"try{if(p&&p.playVideo)p.playVideo();}catch(e){}" +
+				"var v=document.querySelector('video'); if(v!=null){try{v.muted=false;v.play();}catch(e){}}" +
+				"})();");
 	}
 
 	void pause() {
+		Log.i("[YT-BG-HANDOFF] WebView.pause() web=", System.identityHashCode(this), " url=", getUrl());
 		loadUrl("javascript:var v = document.querySelector('video'); if (v != null) v.pause();");
 	}
 
 	void stop() {
+		Log.i("[YT-BG-HANDOFF] WebView.stop() web=", System.identityHashCode(this), " url=", getUrl());
 		// Not a position to save for "Resume last video": the listeners skip the progress of this reset
 		loadUrl("javascript:var v = document.querySelector('video');\n" +
 				"if (v != null) { v.fermataStopped = true; v.currentTime = 0; v.pause(); }");
