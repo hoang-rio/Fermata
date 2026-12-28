@@ -300,6 +300,10 @@ public class YoutubeWebView extends FermataWebView {
 	private volatile YoutubeWebView warmupBgSource;
 	private volatile long warmupTargetPos;
 	private volatile boolean warmupSyncScheduled;
+	private volatile boolean deferStop;
+	private volatile YoutubeWebView pendingHandoffBgToStop;
+	private volatile long handoffCommitMs;
+	private volatile boolean handoffAwaitingUiPlaying;
 
 	void markHandoffAdopted() {
 		handoffAdoptedAt = android.os.SystemClock.elapsedRealtime();
@@ -332,6 +336,43 @@ public class YoutubeWebView extends FermataWebView {
 
 	void setWarmupSyncScheduled(boolean v) {
 		warmupSyncScheduled = v;
+	}
+
+	void setDeferStop(boolean v) {
+		deferStop = v;
+		Log.i("[YT-BG-HANDOFF] setDeferStop web=", System.identityHashCode(this), " v=", v, " url=", getUrl());
+	}
+
+	boolean isDeferStop() {
+		return deferStop;
+	}
+
+	void markHandoffCommitted(YoutubeWebView bg) {
+		pendingHandoffBgToStop = bg;
+		handoffCommitMs = SystemClock.elapsedRealtime();
+		handoffAwaitingUiPlaying = true;
+		Log.i("[YT-BG-HANDOFF] markHandoffCommitted ui=", System.identityHashCode(this), " bg=", System.identityHashCode(bg), " commitMs=", handoffCommitMs);
+	}
+
+	YoutubeWebView getPendingHandoffBgToStop() {
+		return pendingHandoffBgToStop;
+	}
+
+	long getHandoffCommitMs() {
+		return handoffCommitMs;
+	}
+
+	boolean isHandoffAwaitingUiPlaying() {
+		return handoffAwaitingUiPlaying;
+	}
+
+	void clearHandoffAwaitingUiPlaying() {
+		handoffAwaitingUiPlaying = false;
+	}
+
+	void clearPendingHandoffBgToStop() {
+		pendingHandoffBgToStop = null;
+		handoffAwaitingUiPlaying = false;
 	}
 
 	boolean consumeHandoffAutoResume() {
@@ -649,12 +690,14 @@ public class YoutubeWebView extends FermataWebView {
 	}
 
 	void pause() {
-		Log.i("[YT-BG-HANDOFF] WebView.pause() web=", System.identityHashCode(this), " url=", getUrl());
+		Log.i("[YT-BG-HANDOFF] WebView.pause() web=", System.identityHashCode(this), " url=", getUrl(), " deferStop=", deferStop);
+		if (deferStop) return;
 		loadUrl("javascript:var v = document.querySelector('video'); if (v != null) v.pause();");
 	}
 
 	void stop() {
-		Log.i("[YT-BG-HANDOFF] WebView.stop() web=", System.identityHashCode(this), " url=", getUrl());
+		Log.i("[YT-BG-HANDOFF] WebView.stop() web=", System.identityHashCode(this), " url=", getUrl(), " deferStop=", deferStop);
+		if (deferStop) return;
 		// Not a position to save for "Resume last video": the listeners skip the progress of this reset
 		loadUrl("javascript:var v = document.querySelector('video');\n" +
 				"if (v != null) { v.fermataStopped = true; v.currentTime = 0; v.pause(); }");
