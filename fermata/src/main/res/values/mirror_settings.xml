@@ -7,4 +7,9 @@
     <string name="aa_rail_toggle">Toggle Android Auto bar</string>
     <string name="aa_compact_controls">Group fullscreen controls under one menu button</string>
     <string name="aa_rail_start_collapsed">Start fullscreen with the Android Auto sidebar collapsed</string>
+    <string name="aa_launch_mode">AA launch mode</string>
+    <string name="aa_launch_mode_sub">Current mode: %s\nMedia: use alongside maps; can resume in background.\nFullscreen (Map style): reopen automatically when Android Auto starts; replaces the map app.</string>
+    <string name="aa_launch_mode_media">Media</string>
+    <string name="aa_launch_mode_fullscreen">Fullscreen (Map style)</string>
+    <string name="aa_launch_mode_next_connection">This setting will take effect on the next Android Auto connection</string>
 </resources>

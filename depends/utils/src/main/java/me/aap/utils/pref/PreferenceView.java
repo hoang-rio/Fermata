@@ -517,10 +517,13 @@ public class PreferenceView extends ConstraintLayout {
 		int idx = (o.valuesMap == null) ? value : CollectionUtils.indexOf(o.valuesMap, value);
 
 		if (idx != -1) {
+			TextView tv = text.get();
+			tv.setSingleLine(false);
+			tv.setMaxLines(10);
 			if (o.values != null) {
-				text.get().setText(res.getString(resId, res.getString(o.values[idx])));
+				tv.setText(res.getString(resId, res.getString(o.values[idx])));
 			} else {
-				text.get().setText(res.getString(resId, o.stringValues[idx]));
+				tv.setText(res.getString(resId, o.stringValues[idx]));
 			}
 		}
 	}

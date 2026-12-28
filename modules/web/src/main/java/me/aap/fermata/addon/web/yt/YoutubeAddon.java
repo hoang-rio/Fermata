@@ -15,8 +15,10 @@ import java.util.List;
 import me.aap.fermata.FermataApplication;
 import me.aap.fermata.addon.AddonInfo;
 import me.aap.fermata.addon.FermataAddon;
+import me.aap.fermata.addon.FermataMediaServiceAddon;
 import me.aap.fermata.addon.web.R;
 import me.aap.fermata.addon.web.WebBrowserAddon;
+import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.MainActivityPrefs;
 import me.aap.utils.function.BooleanSupplier;
 import me.aap.utils.function.IntSupplier;
@@ -33,7 +35,7 @@ import me.aap.utils.ui.fragment.ActivityFragment;
  */
 @Keep
 @SuppressWarnings("unused")
-public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener {
+public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener, FermataMediaServiceAddon {
 	@NonNull
 	private static final AddonInfo info = FermataAddon.findAddonInfo(YoutubeAddon.class.getName());
 	public static final int YT_DARK_MODE_DISABLED = 0;
@@ -61,6 +63,9 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private static final Pref<BooleanSupplier> YT_PAUSE_ON_LEAVE = Pref.b("YT_PAUSE_ON_LEAVE", !AUTO);
 	private static final Pref<BooleanSupplier> YT_VOICE_OPEN_FIRST_VIDEO = Pref.b("YT_VOICE_OPEN_FIRST_VIDEO", false);
 	private boolean ignorePrefChange;
+	private volatile MediaSessionCallback serviceCallback;
+	private volatile YoutubeWebView backgroundWebView;
+	private volatile android.widget.FrameLayout backgroundHolder;
 
 	@IdRes
 	@Override
@@ -265,6 +270,111 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 
 	boolean youtubePlayerControls() {
 		return getPreferenceStore().getBooleanPref(YT_PLAYER_CONTROLS);
+	}
+
+	MediaSessionCallback getServiceCallback() {
+		return serviceCallback;
+	}
+
+	YoutubeWebView getBackgroundWebView() {
+		return backgroundWebView;
+	}
+
+	android.widget.FrameLayout getBackgroundHolder() {
+		return backgroundHolder;
+	}
+
+	void clearBackgroundWebView(YoutubeWebView w) {
+		if (backgroundWebView == w) {
+			backgroundWebView = null;
+			backgroundHolder = null;
+		}
+	}
+
+	void setBackgroundWebView(YoutubeWebView w) {
+		backgroundWebView = w;
+	}
+
+	void setBackgroundWebView(YoutubeWebView w, android.widget.FrameLayout holder) {
+		backgroundWebView = w;
+		backgroundHolder = holder;
+	}
+
+	void attachHolderToActivity(me.aap.fermata.ui.activity.MainActivityDelegate a) {
+		attachHolderToActivity(a, backgroundHolder);
+	}
+
+	void attachHolderToActivity(me.aap.fermata.ui.activity.MainActivityDelegate a, android.widget.FrameLayout holder) {
+		if ((holder == null) || (a == null)) return;
+		android.view.ViewGroup root = a.getAppActivity().findViewById(android.R.id.content);
+		if (root == null) return;
+		if (holder.getParent() == root) {
+			me.aap.utils.log.Log.i("[YT-BG-HANDOFF] bg holder already attached to activity root holder=", System.identityHashCode(holder));
+			return;
+		}
+		// If attached elsewhere, detach before attaching to root.
+		if (holder.getParent() instanceof android.view.ViewGroup old) old.removeView(holder);
+		holder.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+				android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+				android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+		holder.setVisibility(android.view.View.GONE);
+		root.addView(holder);
+		me.aap.utils.log.Log.i("[YT-BG-HANDOFF] attached bg holder to activity root holder=", System.identityHashCode(holder));
+	}
+
+	@Override
+	public void onServiceCreate(MediaSessionCallback cb) {
+		serviceCallback = cb;
+		maybeResumeInBackground(cb);
+	}
+
+	@Override
+	public void onServiceDestroy(MediaSessionCallback cb) {
+		if (serviceCallback == cb) serviceCallback = null;
+		YoutubeWebView w = backgroundWebView;
+		android.widget.FrameLayout holder = backgroundHolder;
+		backgroundWebView = null;
+		backgroundHolder = null;
+		if (w != null) {
+			new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+				try {
+					if (holder != null && holder.getParent() instanceof android.view.ViewGroup p) p.removeView(holder);
+				} catch (Throwable ignore) {}
+				w.destroy();
+			});
+		}
+	}
+
+	private void maybeResumeInBackground(MediaSessionCallback cb) {
+		if (!me.aap.fermata.BuildConfig.AUTO) return;
+		if (cb.getEngine() instanceof YoutubeMediaEngine) return;
+		if (backgroundWebView != null) return;
+		if (!getPreferenceStore().getBooleanPref(YT_RESUME_LAST)) return;
+		if (!getPreferenceStore().getBooleanPref(YT_AUTO_PLAY_ON_RESUME)) return;
+		YoutubeWebView.Video v = getLastVideo(true);
+		if (v == null) return;
+		android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+		h.post(() -> {
+			try {
+				if (backgroundWebView != null) return;
+				if (cb.getEngine() instanceof YoutubeMediaEngine) return;
+				android.content.Context ctx = cb.getMediaLib().getContext();
+				android.widget.FrameLayout holder = new android.widget.FrameLayout(ctx.getApplicationContext());
+				YoutubeWebView w = new YoutubeWebView(ctx.getApplicationContext());
+				holder.addView(w, new android.widget.FrameLayout.LayoutParams(
+						android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+						android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+				android.widget.FrameLayout fs = new android.widget.FrameLayout(ctx.getApplicationContext());
+				w.init(this, new YoutubeWebClient(), new YoutubeChromeClient(w, fs));
+				backgroundWebView = w;
+				backgroundHolder = holder;
+				// Keep bg webview off-window: attaching an app-context webview to a window later breaks playback.
+				me.aap.utils.log.Log.i("[YT-BG-HANDOFF] YouTube background resume loading in detached holder: ", v.url());
+				w.reopen(v);
+			} catch (Throwable ex) {
+				me.aap.utils.log.Log.e(ex, "Failed to resume YouTube in background");
+			}
+		});
 	}
 
 	boolean autoHighestQualityChanged(List<Pref<?>> prefs) {

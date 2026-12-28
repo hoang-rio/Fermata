@@ -43,7 +43,7 @@ import me.aap.utils.ui.view.FloatingButton;
  */
 public class FermataChromeClient extends WebChromeClient {
 	private final FermataWebView web;
-	private final ViewGroup fullScreenView;
+	private ViewGroup fullScreenView;
 	private View customView;
 	private CustomViewCallback customViewCallback;
 	private Promise<Void> fullScreenReq;
@@ -167,6 +167,10 @@ public class FermataChromeClient extends WebChromeClient {
 
 	public ViewGroup getFullScreenView() {
 		return fullScreenView;
+	}
+
+	public void setFullScreenView(ViewGroup fullScreenView) {
+		this.fullScreenView = fullScreenView;
 	}
 
 	protected void addCustomView(View view) {

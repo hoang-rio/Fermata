@@ -35,20 +35,21 @@ public class YoutubeJsInterface extends FermataJsInterface {
 	}
 
 	protected void handleEvent(int event, String data) {
+		String url = (getWebView() != null) ? getWebView().getUrl() : null;
 		switch (event) {
 			case JS_VIDEO_FOUND:
-				Log.d("Video found");
+				Log.i("[YT-BG-HANDOFF] JS video found pageUrl=", url, " data=", data, " web=", System.identityHashCode(getWebView()), " eng=", System.identityHashCode(engine));
 				break;
 			case JS_VIDEO_PLAYING:
-				Log.d("Video playing");
+				Log.i("[YT-BG-HANDOFF] JS video playing pageUrl=", url, " data=", data, " web=", System.identityHashCode(getWebView()), " eng=", System.identityHashCode(engine));
 				engine.playing(data);
 				break;
 			case JS_VIDEO_PAUSED:
-				Log.d("Video paused");
+				Log.i("[YT-BG-HANDOFF] JS video paused pageUrl=", url, " data=", data, " web=", System.identityHashCode(getWebView()), " eng=", System.identityHashCode(engine));
 				engine.paused();
 				break;
 			case JS_VIDEO_ENDED:
-				Log.d("Video ended");
+				Log.i("[YT-BG-HANDOFF] JS video ended pageUrl=", url, " data=", data, " web=", System.identityHashCode(getWebView()), " eng=", System.identityHashCode(engine));
 				getYoutubeWebView().getAddon().clearLastVideo(data);
 				engine.ended();
 				break;
@@ -61,6 +62,7 @@ public class YoutubeJsInterface extends FermataJsInterface {
 				break;
 			case JS_FULL_SCREEN:
 				((YoutubeWebView) getWebView()).videoFullScreen = "VIDEO".equals(data);
+				Log.i("[YT-BG-HANDOFF] JS fullscreen pageUrl=", url, " data=", data);
 				break;
 			default:
 				super.handleEvent(event, data);
