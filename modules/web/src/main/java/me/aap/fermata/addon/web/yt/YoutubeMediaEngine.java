@@ -59,6 +59,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	private boolean ignorePause;
 	private volatile String lastGoodTitle;
 	private Runnable pendingPause;
+	private Runnable pendingEnded;
 
 	public YoutubeMediaEngine(YoutubeWebView web, MediaSessionCallback cb, MediaLib lib) {
 		this.web = web;
@@ -84,6 +85,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	void playing(String url) {
 		Log.i("[YT-BG-HANDOFF] engine.playing() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " cbEngine=", System.identityHashCode(cb.getEngine()), " cbPlaying=", cb.isPlaying(), " dataUrl=", url, " pageUrl=", web == null ? null : web.getUrl(), " reopeningPaused=", web != null && web.isReopeningPaused());
 		cancelPendingPause("playing");
+		cancelPendingEnded("playing");
 		if (url != null) {
 			int dbg = url.indexOf("|dbg=");
 			if (dbg >= 0) url = url.substring(0, dbg);
@@ -157,9 +159,32 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	void ended() {
 		cancelPendingPause("ended");
-		current = end;
-		qualityUrl = null;
-		cb.onEngineEnded(this);
+		if (pendingEnded != null) return;
+		Log.i("[YT-BG-HANDOFF] engine.ended() received, deferring confirm eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " url=", web == null ? null : web.getUrl());
+		Runnable r = () -> {
+			pendingEnded = null;
+			if (web == null) return;
+			web.getPosition().onSuccess(pos -> web.getDuration().onSuccess(dur -> web.post(() -> {
+				long p = (pos == null) ? -1 : pos;
+				long d = (dur == null) ? -1 : dur;
+				boolean nearEnd = (d > 0) ? (p < 0 || p >= d - 10000) : (p < 0 || p < 30000);
+				Log.i("[YT-BG-HANDOFF] engine.ended() confirm pos=", p, " dur=", d, " nearEnd=", nearEnd, " eng=", System.identityHashCode(YoutubeMediaEngine.this));
+				if (!nearEnd) {
+					Log.i("[YT-BG-HANDOFF] engine.ended() ignored as spurious");
+					return;
+				}
+				current = end;
+				qualityUrl = null;
+				cb.onEngineEnded(YoutubeMediaEngine.this);
+			}))).onFailure(err -> web.post(() -> {
+				Log.w(err, "[YT-BG-HANDOFF] engine.ended() confirm failed, treating as ended");
+				current = end;
+				qualityUrl = null;
+				cb.onEngineEnded(YoutubeMediaEngine.this);
+			}));
+		};
+		pendingEnded = r;
+		me.aap.utils.app.App.get().getHandler().postDelayed(r, 400);
 	}
 
 	private void scheduleWarmupSwap(YoutubeWebView bg, int attempt) {
@@ -273,6 +298,14 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		Log.i("[YT-BG-HANDOFF] engine.paused() cancelled deferred pause reason=", reason, " eng=", System.identityHashCode(this));
 	}
 
+	private void cancelPendingEnded(String reason) {
+		Runnable r = pendingEnded;
+		if (r == null) return;
+		pendingEnded = null;
+		try { me.aap.utils.app.App.get().getHandler().removeCallbacks(r); } catch (Throwable ignore) {}
+		Log.i("[YT-BG-HANDOFF] engine.ended() cancelled deferred ended reason=", reason, " eng=", System.identityHashCode(this));
+	}
+
 	void paused() {
 		// Only this page's playback: the video may be paused while another engine is playing
 		Log.i("[YT-BG-HANDOFF] engine.paused() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " isCurrentEngine=", cb.getEngine() == this, " ignorePause=", ignorePause, " cbPlaying=", cb.isPlaying(), " source=", getSource(), " url=", web == null ? null : web.getUrl());
@@ -321,6 +354,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	@Override
 	public void stop() {
 		cancelPendingPause("stop");
+		cancelPendingEnded("stop");
 		if ((current == null) || (current == end)) return;
 		current = null;
 		qualityUrl = null;
