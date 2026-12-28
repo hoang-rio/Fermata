@@ -58,6 +58,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	private String qualityUrl;
 	private boolean ignorePause;
 	private volatile String lastGoodTitle;
+	private Runnable pendingPause;
 
 	public YoutubeMediaEngine(YoutubeWebView web, MediaSessionCallback cb, MediaLib lib) {
 		this.web = web;
@@ -82,6 +83,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	void playing(String url) {
 		Log.i("[YT-BG-HANDOFF] engine.playing() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " cbEngine=", System.identityHashCode(cb.getEngine()), " cbPlaying=", cb.isPlaying(), " dataUrl=", url, " pageUrl=", web == null ? null : web.getUrl(), " reopeningPaused=", web != null && web.isReopeningPaused());
+		cancelPendingPause("playing");
 		if (url != null) {
 			int dbg = url.indexOf("|dbg=");
 			if (dbg >= 0) url = url.substring(0, dbg);
@@ -154,6 +156,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	}
 
 	void ended() {
+		cancelPendingPause("ended");
 		current = end;
 		qualityUrl = null;
 		cb.onEngineEnded(this);
@@ -262,13 +265,30 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		if (cb.getEngine() == this) cb.onStop();
 	}
 
+	private void cancelPendingPause(String reason) {
+		Runnable r = pendingPause;
+		if (r == null) return;
+		pendingPause = null;
+		try { me.aap.utils.app.App.get().getHandler().removeCallbacks(r); } catch (Throwable ignore) {}
+		Log.i("[YT-BG-HANDOFF] engine.paused() cancelled deferred pause reason=", reason, " eng=", System.identityHashCode(this));
+	}
+
 	void paused() {
 		// Only this page's playback: the video may be paused while another engine is playing
 		Log.i("[YT-BG-HANDOFF] engine.paused() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " isCurrentEngine=", cb.getEngine() == this, " ignorePause=", ignorePause, " cbPlaying=", cb.isPlaying(), " source=", getSource(), " url=", web == null ? null : web.getUrl());
 		if (cb.getEngine() != this) return;
-		ignorePause = true;
-		cb.onPause();
-		ignorePause = false;
+		if (pendingPause != null) return; // already scheduled
+		Runnable r = () -> {
+			pendingPause = null;
+			if (cb.getEngine() != YoutubeMediaEngine.this) return;
+			if (ignorePause) return;
+			Log.i("[YT-BG-HANDOFF] engine.paused() applying deferred pause eng=", System.identityHashCode(YoutubeMediaEngine.this));
+			ignorePause = true;
+			cb.onPause();
+			ignorePause = false;
+		};
+		pendingPause = r;
+		me.aap.utils.app.App.get().getHandler().postDelayed(r, 350);
 	}
 
 	@Override
@@ -300,6 +320,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	@Override
 	public void stop() {
+		cancelPendingPause("stop");
 		if ((current == null) || (current == end)) return;
 		current = null;
 		qualityUrl = null;

@@ -213,8 +213,15 @@ public class YoutubeWebView extends FermataWebView {
 		cancelAutoOpenFirstVideo();
 		voiceOpenedPendingFullscreen = false;
 		voiceOpenedNeedsUnmute = false;
-		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
-		if (cb.getEngine() instanceof YoutubeMediaEngine) cb.onStop();
+		MediaSessionCallback cb = null;
+		try {
+			android.content.Context ctx = getContext();
+			if (ctx instanceof android.app.Activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() instanceof android.app.Activity)) {
+				cb = MainActivityDelegate.get(ctx).getMediaSessionCallback();
+			}
+		} catch (Throwable ignore) {}
+		if (cb == null) cb = getAddon().getServiceCallback();
+		if (cb != null && cb.getEngine() instanceof YoutubeMediaEngine) cb.onStop();
 
 		if (super.canGoBack()) {
 			super.goBack();
@@ -392,7 +399,12 @@ public class YoutubeWebView extends FermataWebView {
 		// Leaving the video within the page (e.g. YouTube's own back button) leaves it like goBack(),
 		// even though YouTube keeps playing it as a muted preview
 		MainActivityDelegate a = null;
-		try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+		try {
+			android.content.Context ctx = getContext();
+			if (ctx instanceof android.app.Activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() instanceof android.app.Activity)) {
+				a = MainActivityDelegate.get(ctx);
+			}
+		} catch (Throwable ignore) {}
 		MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
 		if ((cb != null) && (cb.getEngine() instanceof YoutubeMediaEngine eng) && (eng.getWebView() == this)) cb.onStop();
 	}
@@ -688,7 +700,12 @@ public class YoutubeWebView extends FermataWebView {
 		me.aap.utils.app.App.get().getHandler().post(() -> {
 			try {
 				MainActivityDelegate a = null;
-				try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+				try {
+					android.content.Context ctx = getContext();
+					if (ctx instanceof android.app.Activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() instanceof android.app.Activity)) {
+						a = MainActivityDelegate.get(ctx);
+					}
+				} catch (Throwable ignore) {}
 				final MainActivityDelegate ad = a;
 				final me.aap.fermata.media.service.MediaSessionCallback cb0 = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
 				final long savedPos = (cb0 != null && cb0.getPlaybackState() != null) ? cb0.getPlaybackState().getPosition() : -1L;
@@ -727,7 +744,12 @@ public class YoutubeWebView extends FermataWebView {
 		final String beforeVid = (beforeUrl == null || beforeUrl.isEmpty()) ? null : (beforeUrl.contains("v=") ? android.net.Uri.parse(beforeUrl).getQueryParameter("v") : null);
 		try {
 			MainActivityDelegate a = null;
-			try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+			try {
+				android.content.Context ctx = getContext();
+				if (ctx instanceof android.app.Activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() instanceof android.app.Activity)) {
+					a = MainActivityDelegate.get(ctx);
+				}
+			} catch (Throwable ignore) {}
 			me.aap.fermata.media.service.MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
 			if (cb != null && cb.getPlaybackState() != null) loadingSavedPos = cb.getPlaybackState().getPosition();
 		} catch (Throwable ignore) {}
@@ -772,7 +794,12 @@ public class YoutubeWebView extends FermataWebView {
 		me.aap.utils.app.App.get().getHandler().post(() -> {
 			try {
 				MainActivityDelegate a = null;
-				try { a = MainActivityDelegate.get(getContext()); } catch (Throwable ignore) {}
+				try {
+					android.content.Context ctx = getContext();
+					if (ctx instanceof android.app.Activity || (ctx instanceof android.content.ContextWrapper && ((android.content.ContextWrapper) ctx).getBaseContext() instanceof android.app.Activity)) {
+						a = MainActivityDelegate.get(ctx);
+					}
+				} catch (Throwable ignore) {}
 				if (a != null) a.setContentLoading(me.aap.utils.async.Completed.completedVoid());
 				me.aap.fermata.media.service.MediaSessionCallback cb = (a != null) ? a.getMediaSessionCallback() : getAddon().getServiceCallback();
 				if (cb != null && cb.getEngine() instanceof YoutubeMediaEngine eng && eng.getWebView() == this) {
