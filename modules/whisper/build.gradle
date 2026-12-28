@@ -6,6 +6,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments '-DCMAKE_BUILD_TYPE=Release'
+                if (project.hasProperty('WHISPER_VULKAN')) {
+                    arguments "-DFERMATA_WHISPER_VULKAN=${project.property('WHISPER_VULKAN')}"
+                }
             }
         }
     }
