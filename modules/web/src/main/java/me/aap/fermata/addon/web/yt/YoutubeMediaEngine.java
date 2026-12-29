@@ -86,6 +86,12 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		Log.i("[YT-BG-HANDOFF] engine.playing() eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " cbEngine=", System.identityHashCode(cb.getEngine()), " cbPlaying=", cb.isPlaying(), " dataUrl=", url, " pageUrl=", web == null ? null : web.getUrl(), " reopeningPaused=", web != null && web.isReopeningPaused());
 		cancelPendingPause("playing");
 		cancelPendingEnded("playing");
+		// During handoff this webview is kept alive as muted backup; ignore its playback events so it
+		// cannot steal the active engine back from the UI webview.
+		if ((web != null) && web.isDeferStop()) {
+			Log.i("[YT-BG-HANDOFF] engine.playing() ignored: web is deferred handoff backup eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " cbEngine=", System.identityHashCode(cb.getEngine()));
+			return;
+		}
 		if (url != null) {
 			int dbg = url.indexOf("|dbg=");
 			if (dbg >= 0) url = url.substring(0, dbg);
@@ -222,6 +228,10 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	void ended() {
 		cancelPendingPause("ended");
+		if ((web != null) && web.isDeferStop()) {
+			Log.i("[YT-BG-HANDOFF] engine.ended() ignored: web is deferred handoff backup eng=", System.identityHashCode(this));
+			return;
+		}
 		if (pendingEnded != null) return;
 		Log.i("[YT-BG-HANDOFF] engine.ended() received, deferring confirm eng=", System.identityHashCode(this), " web=", System.identityHashCode(web), " url=", web == null ? null : web.getUrl());
 		Runnable r = () -> {
