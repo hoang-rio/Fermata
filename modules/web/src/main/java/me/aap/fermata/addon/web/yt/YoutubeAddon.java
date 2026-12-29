@@ -15,10 +15,12 @@ import java.util.List;
 import me.aap.fermata.FermataApplication;
 import me.aap.fermata.addon.AddonInfo;
 import me.aap.fermata.addon.FermataAddon;
+import me.aap.fermata.addon.FermataBackgroundVoiceAddon;
 import me.aap.fermata.addon.FermataMediaServiceAddon;
 import me.aap.fermata.addon.web.R;
 import me.aap.fermata.addon.web.WebBrowserAddon;
 import me.aap.fermata.media.service.MediaSessionCallback;
+import me.aap.fermata.ui.activity.VoiceCommand;
 import me.aap.fermata.ui.activity.MainActivityPrefs;
 import me.aap.utils.function.BooleanSupplier;
 import me.aap.utils.function.IntSupplier;
@@ -35,7 +37,7 @@ import me.aap.utils.ui.fragment.ActivityFragment;
  */
 @Keep
 @SuppressWarnings("unused")
-public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener, FermataMediaServiceAddon {
+public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Listener, FermataMediaServiceAddon, FermataBackgroundVoiceAddon {
 	@NonNull
 	private static final AddonInfo info = FermataAddon.findAddonInfo(YoutubeAddon.class.getName());
 	public static final int YT_DARK_MODE_DISABLED = 0;
@@ -326,6 +328,33 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	public void onServiceCreate(MediaSessionCallback cb) {
 		serviceCallback = cb;
 		maybeResumeInBackground(cb);
+	}
+
+	@Override
+	public boolean handleBackgroundVoiceCommand(MediaSessionCallback cb, VoiceCommand cmd) {
+		YoutubeWebView v = getBackgroundWebView();
+		if (v == null) return false;
+		String q = cmd.getQuery();
+		if ((q == null) || q.trim().isEmpty()) return false;
+
+		// Background has no visible search UI; always open the first result.
+		boolean auto = true;
+		android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+		h.post(() -> {
+			try {
+				v.setAutoOpenFirstVideo(auto);
+				String encoded;
+				if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+					encoded = java.net.URLEncoder.encode(q, java.nio.charset.StandardCharsets.UTF_8);
+				} else {
+					encoded = java.net.URLEncoder.encode(q, "UTF-8");
+				}
+				v.loadUrl("https://www.youtube.com/results?search_query=" + encoded);
+			} catch (Throwable ex) {
+				me.aap.utils.log.Log.e(ex, "Failed to handle background YouTube voice command");
+			}
+		});
+		return true;
 	}
 
 	@Override

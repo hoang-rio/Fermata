@@ -167,7 +167,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private final Collection<ListenerRef<MediaSessionCallback.Listener>> listeners =
 			new LinkedList<>();
 	private final MediaLib lib;
-	private final FermataMediaService service;
+	final FermataMediaService service;
 	private final MediaSessionCompat session;
 	private final PlaybackControlPrefs playbackControlPrefs;
 	private final Handler handler;
@@ -203,6 +203,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	// Fermata is playing, including moving on from one item to the next
 	private boolean playing;
 	private Runnable carScreenLeft;
+	@Nullable
+	private BackgroundVoiceAssistant backgroundVoiceAssistant;
 
 	public MediaSessionCallback(FermataMediaService service, MediaSessionCompat session,
 															MediaLib lib,
@@ -481,6 +483,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	public void close() {
+		if (backgroundVoiceAssistant != null) {
+			backgroundVoiceAssistant.close();
+			backgroundVoiceAssistant = null;
+		}
 		onCarScreenShown(); // Cancels a pending handoff, which would use a stale car connection state
 		onStop();
 		session.setActive(false);
@@ -489,6 +495,17 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		if (carConnectionQuery != null) carConnectionQuery.cancelOperation(0);
 		removeBroadcastListeners();
 		metadata = null;
+	}
+
+	public void startBackgroundVoiceAssistant() {
+		BackgroundVoiceAssistant a = backgroundVoiceAssistant;
+		if (a == null) backgroundVoiceAssistant = a = new BackgroundVoiceAssistant(this);
+		a.start();
+	}
+
+	@Override
+	public void startVoiceAssistant() {
+		startBackgroundVoiceAssistant();
 	}
 
 	@Override
