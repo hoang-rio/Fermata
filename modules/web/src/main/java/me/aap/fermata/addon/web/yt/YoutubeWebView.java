@@ -304,6 +304,8 @@ public class YoutubeWebView extends FermataWebView {
 	private volatile YoutubeWebView pendingHandoffBgToStop;
 	private volatile long handoffCommitMs;
 	private volatile boolean handoffAwaitingUiPlaying;
+	private volatile YoutubeWebView handoffUiTarget;
+	private volatile long handoffUiNudgeMs;
 
 	void markHandoffAdopted() {
 		handoffAdoptedAt = android.os.SystemClock.elapsedRealtime();
@@ -314,7 +316,23 @@ public class YoutubeWebView extends FermataWebView {
 		warmupBgSource = bg;
 		warmupTargetPos = pos;
 		warmupSyncScheduled = false;
+		if (bg != null) bg.handoffUiTarget = this;
 		Log.i("[YT-BG-HANDOFF] markWarmupFromBackground ui=", System.identityHashCode(this), " bg=", System.identityHashCode(bg), " pos=", pos);
+	}
+
+	YoutubeWebView getHandoffUiTarget() {
+		return handoffUiTarget;
+	}
+
+	void clearHandoffUiTarget() {
+		handoffUiTarget = null;
+		handoffUiNudgeMs = 0;
+	}
+
+	boolean shouldNudgeHandoffUi(long nowMs) {
+		if (nowMs - handoffUiNudgeMs < 5000) return false;
+		handoffUiNudgeMs = nowMs;
+		return true;
 	}
 
 	YoutubeWebView getWarmupBgSource() {
@@ -351,6 +369,7 @@ public class YoutubeWebView extends FermataWebView {
 		pendingHandoffBgToStop = bg;
 		handoffCommitMs = SystemClock.elapsedRealtime();
 		handoffAwaitingUiPlaying = true;
+		if (bg != null) bg.clearHandoffUiTarget();
 		Log.i("[YT-BG-HANDOFF] markHandoffCommitted ui=", System.identityHashCode(this), " bg=", System.identityHashCode(bg), " commitMs=", handoffCommitMs);
 	}
 

@@ -137,6 +137,35 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 			return;
 		}
 
+		// Recovery: BG is playing but UI warmup webview may be stuck (poor network / missed playing event).
+		YoutubeWebView uiTarget = (web != null) ? web.getHandoffUiTarget() : null;
+		if (uiTarget != null && uiTarget.getWarmupBgSource() == web && uiTarget != web) {
+			long now = android.os.SystemClock.elapsedRealtime();
+			if (web.shouldNudgeHandoffUi(now)) {
+				Log.i("[YT-BG-HANDOFF] BG playing but UI warmup pending, nudging UI uiWv=", System.identityHashCode(uiTarget), " bgWv=", System.identityHashCode(web), " uiUrl=", uiTarget.getUrl());
+				final YoutubeWebView uiWv = uiTarget;
+				final YoutubeWebView bgWv = web;
+				bgWv.getPosition().onSuccess(bgPos -> uiWv.post(() -> {
+					try {
+						if (uiWv.getWarmupBgSource() != bgWv) return;
+						long p = (bgPos == null) ? 0 : bgPos;
+						String bgUrl = bgWv.getUrl();
+						String uiUrl = uiWv.getUrl();
+						Log.i("[YT-BG-HANDOFF] nudging UI warmup uiUrl=", uiUrl, " bgUrl=", bgUrl, " pos=", p);
+						// If UI is on wrong/stuck page, reopen to BG url; otherwise just try to play.
+						if (bgUrl != null && (uiUrl == null || !uiUrl.contains(YoutubeUrls.videoId(bgUrl) == null ? "" : YoutubeUrls.videoId(bgUrl)))) {
+							uiWv.setSuppressUnmute(true);
+							uiWv.reopen(new YoutubeWebView.Video(bgUrl, p, true));
+						} else {
+							uiWv.loadUrl("javascript:(function(){var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');try{if(p&&p.playVideo)p.playVideo();}catch(e){}var v=document.querySelector('video');if(v){try{v.muted=true;v.play();}catch(e){}}})();");
+						}
+					} catch (Throwable ex) {
+						Log.e(ex, "[YT-BG-HANDOFF] failed to nudge UI warmup");
+					}
+				}));
+			}
+		}
+
 		// Adaptive handoff: stop BG only after UI reports playing post-commit (with fallback timeout).
 		YoutubeWebView pendingBgStop = (web != null) ? web.getPendingHandoffBgToStop() : null;
 		if (pendingBgStop != null && web.isHandoffAwaitingUiPlaying()) {
@@ -501,6 +530,18 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 	@Override
 	public void start() {
+		// If UI warmup is pending (BG playing but UI stuck), nudge UI instead of confusing BG state.
+		YoutubeWebView uiTarget = (web != null) ? web.getHandoffUiTarget() : null;
+		if (uiTarget != null && uiTarget.getWarmupBgSource() == web && uiTarget != web) {
+			Log.i("[YT-BG-HANDOFF] start() with pending UI warmup, nudging UI");
+			long now = android.os.SystemClock.elapsedRealtime();
+			web.shouldNudgeHandoffUi(now); // reset throttle so manual action is responsive
+			uiTarget.post(() -> {
+				try {
+					uiTarget.loadUrl("javascript:(function(){var p=document.querySelector('#movie_player')||document.querySelector('.html5-video-player');try{if(p&&p.playVideo)p.playVideo();}catch(e){}var v=document.querySelector('video');if(v){try{v.muted=true;v.play();}catch(e){}}})();");
+				} catch (Throwable ignore) {}
+			});
+		}
 		web.play();
 	}
 
