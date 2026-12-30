@@ -131,6 +131,8 @@
     <string name="voice_control_subst">Từ thay thế</string>
     <string name="voice_control_subst_sub">Thay thế một từ bằng một từ hoặc cụm từ khác</string>
     <string name="voice_control_subst_hint">bật: phát\ntắt: tạm dừng</string>
+    <string name="voice_search_opening">Đang mở: %1$s</string>
+    <string name="voice_listening">Đang nghe…</string>
 
     <string name="module_installation">Cài đặt Module: %1$s</string>
     <string name="install_pending">Đang chờ cài đặt: %1$s</string>

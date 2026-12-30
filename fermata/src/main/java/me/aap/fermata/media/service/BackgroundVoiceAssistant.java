@@ -82,6 +82,7 @@ final class BackgroundVoiceAssistant {
 		private PlaybackStateCompat playbackState;
 		private List<String> lastResults;
 		private boolean done;
+		private boolean commandHandled;
 
 		private final Runnable noSpeechTimeout = () -> {
 			Log.d("Background voice: no speech timeout");
@@ -110,6 +111,7 @@ final class BackgroundVoiceAssistant {
 							playbackState = cb.getPlaybackState();
 						}
 					}
+					cb.showVoiceListeningStatus();
 					recognizer.startListening(intent);
 					scheduleNoSpeechTimeout();
 				} catch (Throwable ex) {
@@ -126,12 +128,17 @@ final class BackgroundVoiceAssistant {
 			} catch (Throwable ignore) {
 			}
 			try {
-				MediaSessionCallback c = cb;
-				PlaybackStateCompat state = c.getPlaybackState();
-				if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
-					if ((state == playbackState) || (state.getPosition() != playbackState.getPosition())) {
-						c.onPlay();
+				if (!commandHandled) {
+					cb.restoreVoiceListeningStatus();
+					MediaSessionCallback c = cb;
+					PlaybackStateCompat state = c.getPlaybackState();
+					if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
+						if ((state == playbackState) || (state.getPosition() != playbackState.getPosition())) {
+							c.onPlay();
+						}
 					}
+				} else if (!cb.voiceSearchStatusPending) {
+					cb.restoreVoiceListeningStatus();
 				}
 			} catch (Throwable ignore) {
 			}
@@ -208,6 +215,7 @@ final class BackgroundVoiceAssistant {
 			List<String> r = (partialResults == null) ? null : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
 			if ((r != null) && !r.isEmpty()) {
 				lastResults = r;
+				cb.updateVoiceListeningText(r.get(0));
 				scheduleNoSpeechTimeout();
 			}
 		}
@@ -219,6 +227,7 @@ final class BackgroundVoiceAssistant {
 		private void dispatch(List<String> r) {
 			try {
 				boolean handled = new VoiceCommandHandler(cb).handle(r);
+				commandHandled = handled;
 				if (!handled) Log.d("Background voice: command not handled: ", r.get(0));
 			} catch (Throwable ex) {
 				Log.e(ex, "Background voice: command dispatch failed");

@@ -339,21 +339,20 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 
 		// Background has no visible search UI; always open the first result.
 		boolean auto = true;
-		android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-		h.post(() -> {
-			try {
-				v.setAutoOpenFirstVideo(auto);
-				String encoded;
-				if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-					encoded = java.net.URLEncoder.encode(q, java.nio.charset.StandardCharsets.UTF_8);
-				} else {
-					encoded = java.net.URLEncoder.encode(q, "UTF-8");
-				}
-				v.loadUrl("https://www.youtube.com/results?search_query=" + encoded);
-			} catch (Throwable ex) {
-				me.aap.utils.log.Log.e(ex, "Failed to handle background YouTube voice command");
+		try {
+			cb.showVoiceSearchStatus(q);
+			v.setAutoOpenFirstVideo(auto);
+			String encoded;
+			if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+				encoded = java.net.URLEncoder.encode(q, java.nio.charset.StandardCharsets.UTF_8);
+			} else {
+				encoded = java.net.URLEncoder.encode(q, "UTF-8");
 			}
-		});
+			v.loadUrl("https://www.youtube.com/results?search_query=" + encoded);
+		} catch (Throwable ex) {
+			me.aap.utils.log.Log.e(ex, "Failed to handle background YouTube voice command");
+			return false;
+		}
 		return true;
 	}
 
