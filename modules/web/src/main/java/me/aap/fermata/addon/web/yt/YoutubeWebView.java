@@ -60,6 +60,7 @@ public class YoutubeWebView extends FermataWebView {
 	private Video reopening;
 	// A voice search asked to open the first result when the search results page loads
 	private boolean autoOpenFirstVideo;
+	private boolean autoOpenFirstVideoTriggered;
 	// Voice-opened video may need native fullscreen fallback (no user gesture for JS fullscreen)
 	private boolean voiceOpenedPendingFullscreen;
 	// Voice-opened playback can start muted by autoplay policy; unmute on first real gesture
@@ -111,6 +112,7 @@ public class YoutubeWebView extends FermataWebView {
 
 	void setAutoOpenFirstVideo(boolean v) {
 		autoOpenFirstVideo = v;
+		autoOpenFirstVideoTriggered = false;
 	}
 
 	boolean isVoiceOpenedPendingFullscreen() {
@@ -442,6 +444,8 @@ public class YoutubeWebView extends FermataWebView {
 	protected void urlChanged(String url) {
 		lastKnownUrl = url;
 		if (YoutubeUrls.isVideoUrl(url)) {
+			autoOpenFirstVideo = false;
+			autoOpenFirstVideoTriggered = false;
 			// Another video opened before the reopened one started
 			if ((reopening != null) &&
 					!YoutubeUrls.videoId(url).equals(YoutubeUrls.videoId(reopening.url()))) reopening = null;
@@ -456,6 +460,9 @@ public class YoutubeWebView extends FermataWebView {
 			}
 			return;
 		}
+		// Voice-search flow navigates video -> search results -> first video.
+		if ((autoOpenFirstVideo || autoOpenFirstVideoTriggered) && YoutubeUrls.isSearchResultsUrl(url)) return;
+
 		// Leaving the video within the page (e.g. YouTube's own back button) leaves it like goBack(),
 		// even though YouTube keeps playing it as a muted preview
 		MainActivityDelegate a = null;
@@ -480,8 +487,8 @@ public class YoutubeWebView extends FermataWebView {
 		injectSponsorBlock();
 		addFocusHighlight();
 		CookieManager.getInstance().flush();
-		if (autoOpenFirstVideo && YoutubeUrls.isSearchResultsUrl(uri)) {
-			autoOpenFirstVideo = false;
+		if (autoOpenFirstVideo && !autoOpenFirstVideoTriggered && YoutubeUrls.isSearchResultsUrl(uri)) {
+			autoOpenFirstVideoTriggered = true;
 			openFirstVideoResult();
 		}
 		if (voiceOpenedNeedsUnmute && YoutubeUrls.isVideoUrl(uri)) {

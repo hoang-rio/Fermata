@@ -167,7 +167,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private final Collection<ListenerRef<MediaSessionCallback.Listener>> listeners =
 			new LinkedList<>();
 	private final MediaLib lib;
-	private final FermataMediaService service;
+	final FermataMediaService service;
 	private final MediaSessionCompat session;
 	private final PlaybackControlPrefs playbackControlPrefs;
 	private final Handler handler;
@@ -203,6 +203,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	// Fermata is playing, including moving on from one item to the next
 	private boolean playing;
 	private Runnable carScreenLeft;
+	@Nullable
+	private BackgroundVoiceAssistant backgroundVoiceAssistant;
+	boolean voiceSearchStatusPending;
+	@Nullable
+	private MediaMetadataCompat savedMetadataBeforeVoice;
 
 	public MediaSessionCallback(FermataMediaService service, MediaSessionCompat session,
 															MediaLib lib,
@@ -481,6 +486,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	public void close() {
+		if (backgroundVoiceAssistant != null) {
+			backgroundVoiceAssistant.close();
+			backgroundVoiceAssistant = null;
+		}
 		onCarScreenShown(); // Cancels a pending handoff, which would use a stale car connection state
 		onStop();
 		session.setActive(false);
@@ -489,6 +498,17 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		if (carConnectionQuery != null) carConnectionQuery.cancelOperation(0);
 		removeBroadcastListeners();
 		metadata = null;
+	}
+
+	public void startBackgroundVoiceAssistant() {
+		BackgroundVoiceAssistant a = backgroundVoiceAssistant;
+		if (a == null) backgroundVoiceAssistant = a = new BackgroundVoiceAssistant(this);
+		a.start();
+	}
+
+	@Override
+	public void startVoiceAssistant() {
+		startBackgroundVoiceAssistant();
 	}
 
 	@Override
@@ -744,6 +764,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	private void stopped() {
+		voiceSearchStatusPending = false;
 		if (getPlaybackState().getState() != STATE_STOPPED) {
 			PlaybackStateCompat state = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
 					.setState(STATE_STOPPED, 0, 1.0f).build();
@@ -1078,6 +1099,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	private void setPlayingState(MediaEngine engine, boolean playing, long pos, float speed) {
+		boolean wasVoiceSearchPending = voiceSearchStatusPending;
+		if (wasVoiceSearchPending) {
+			if (!playing) return;
+			voiceSearchStatusPending = false;
+		}
 		PlayableItem i = engine.getSource();
 		BrowsableItemPrefs prefs = i.getParent().getPrefs();
 		int shuffle = prefs.getShufflePref() ? SHUFFLE_MODE_ALL : SHUFFLE_MODE_NONE;
@@ -1132,6 +1158,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 					|| name.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 					|| "YouTube".equals(name))) name = "";
 			MediaMetadataCompat cur = session.getController().getMetadata();
+			if (wasVoiceSearchPending) cur = null;
 			if (name == null || name.isEmpty()) {
 				String prev = (cur != null) ? cur.getString(MediaMetadataCompat.METADATA_KEY_TITLE) : null;
 				if (prev == null || prev.isEmpty() || "YouTube".equals(prev) || prev.startsWith("http://") || prev.startsWith("https://"))
@@ -1152,15 +1179,21 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			md = b.build();
 			update.set(m -> engine.getPosition().main().onSuccess(position -> {
 				if (getCurrentItem() != i) return;
+				if (isVoiceStatusActive()) return;
 				PlaybackStateCompat s =
 						createPlayingState(i, !isPlaying(), getQid.peek(0L), position, speed);
-				session.setMetadata(m);
+				setMetadata(m);
 				setPlaybackState(s);
 			}));
 		}
 
 		PlaybackStateCompat s = createPlayingState(i, !playing, getQid.peek(0L), pos, speed);
-		session.setMetadata(md);
+		if (!isVoiceStatusActive()) {
+			session.setMetadata(md);
+			this.metadata = md;
+		} else {
+			this.metadata = md;
+		}
 		setPlaybackState(s);
 	}
 
@@ -1284,7 +1317,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 			return;
 
 		if (text == null) {
-			session.setMetadata(metadata);
+			if (!isVoiceStatusActive()) session.setMetadata(metadata);
 			return;
 		}
 
@@ -1315,9 +1348,94 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		setMetadata(b.build());
 	}
 
+	private boolean isVoiceStatusActive() {
+		return voiceSearchStatusPending || (savedMetadataBeforeVoice != null);
+	}
+
 	private void setMetadata(MediaMetadataCompat metadata) {
 		this.metadata = metadata;
+		if (isVoiceStatusActive()) return;
 		session.setMetadata(metadata);
+	}
+
+	private void forceSetMetadata(MediaMetadataCompat metadata) {
+		this.metadata = metadata;
+		session.setMetadata(metadata);
+	}
+
+	public void showVoiceListeningStatus() {
+		if (savedMetadataBeforeVoice == null) savedMetadataBeforeVoice = session.getController().getMetadata();
+		String title = getContext().getString(me.aap.fermata.R.string.voice_listening);
+		setVoiceStatusMetadata(title);
+	}
+
+	public void updateVoiceListeningText(String text) {
+		String t = (text == null || text.trim().isEmpty()) ? getContext().getString(me.aap.fermata.R.string.voice_listening)
+				: "\"" + text.trim() + "\"";
+		setVoiceStatusMetadata(t);
+	}
+
+	public void restoreVoiceListeningStatus() {
+		if (voiceSearchStatusPending) {
+			savedMetadataBeforeVoice = null;
+			return;
+		}
+		MediaMetadataCompat md = savedMetadataBeforeVoice;
+		savedMetadataBeforeVoice = null;
+		if (md != null) {
+			session.setMetadata(md);
+			metadata = md;
+		}
+	}
+
+	private void setVoiceStatusMetadata(String title) {
+		MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
+		b.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title);
+		b.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title);
+		Bitmap art = drawableToBitmap(me.aap.fermata.R.drawable.record_voice);
+		if (art != null) b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art);
+		MediaMetadataCompat md = b.build();
+		session.setMetadata(md);
+		metadata = md;
+	}
+
+	public void showVoiceSearchStatus(String query) {
+		savedMetadataBeforeVoice = null;
+		Context ctx = getContext();
+		String q = (query == null) ? "" : query.trim();
+		String title = ctx.getString(me.aap.fermata.R.string.voice_search_opening, q);
+		MediaMetadataCompat.Builder b = new MediaMetadataCompat.Builder();
+		b.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title);
+		b.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title);
+		Bitmap art = drawableToBitmap(me.aap.fermata.R.drawable.record_voice);
+		if (art != null) b.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art);
+		MediaMetadataCompat md = b.build();
+		voiceSearchStatusPending = true;
+		session.setMetadata(md);
+		metadata = md;
+		PlaybackStateCompat state = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
+				.setState(STATE_BUFFERING, 0, 1.0f).build();
+		setPlaybackState(state);
+	}
+
+	private Bitmap drawableToBitmap(int drawableRes) {
+		try {
+			android.graphics.drawable.Drawable d = androidx.appcompat.content.res.AppCompatResources.getDrawable(getContext(), drawableRes);
+			if (d == null) return null;
+			android.graphics.drawable.Drawable m = d.mutate();
+			int size = Math.max(256, Math.max(m.getIntrinsicWidth(), m.getIntrinsicHeight()));
+			Bitmap bm = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+			android.graphics.Canvas c = new android.graphics.Canvas(bm);
+			c.drawColor(android.graphics.Color.DKGRAY);
+			int pad = size / 6;
+			m.setBounds(pad, pad, size - pad, size - pad);
+			androidx.core.graphics.drawable.DrawableCompat.setTint(m, android.graphics.Color.WHITE);
+			m.draw(c);
+			return bm;
+		} catch (Throwable ex) {
+			Log.w(ex, "Failed to create voice bitmap");
+			return null;
+		}
 	}
 
 	@Override
@@ -1366,6 +1484,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	public void playItem(PlayableItem i, long pos) {
 		playerTask.cancel();
+		voiceSearchStatusPending = false;
 		setLastPlayed(i, pos);
 		PlaybackStateCompat state = new PlaybackStateCompat.Builder().setActions(SUPPORTED_ACTIONS)
 				.setState(STATE_CONNECTING, 0, 1.0f).build();

@@ -38,13 +38,15 @@ import me.aap.utils.text.SharedTextBuilder;
 /**
  * @author Andrey Pavlenko
  */
-class VoiceCommandHandler {
+public class VoiceCommandHandler {
 	private static final String ACTION = "A";
 	private static final String LOCATION = "L";
 	private static final String QUERY = "Q";
 	private static final String NUMBER = "N";
 	private static final String UNIT = "U";
+	@androidx.annotation.Nullable
 	private final MainActivityDelegate activity;
+	private final me.aap.fermata.media.service.MediaSessionCallback callback;
 	private String lang;
 	private Pattern aFind;
 	private Pattern aOpen;
@@ -72,15 +74,23 @@ class VoiceCommandHandler {
 	private String[] nums;
 	private Map<String, String> subst = Collections.emptyMap();
 
-	VoiceCommandHandler(MainActivityDelegate activity) {
+	public VoiceCommandHandler(MainActivityDelegate activity) {
 		this.activity = activity;
+		this.callback = activity.getMediaSessionCallback();
+	}
+
+	public VoiceCommandHandler(me.aap.fermata.media.service.MediaSessionCallback callback) {
+		this.activity = null;
+		this.callback = callback;
 	}
 
 	private void init() {
-		String lang = activity.getPrefs().getVoiceControlLang(activity);
+		me.aap.fermata.ui.activity.MainActivityPrefs prefs = me.aap.fermata.ui.activity.MainActivityPrefs.get();
+		String lang = (activity != null) ? prefs.getVoiceControlLang(activity)
+				: prefs.getStringPref(MainActivityPrefs.VOICE_CONTROL_LANG);
 		if (lang.equals(this.lang)) return;
 
-		Context ctx = activity.getContext();
+		Context ctx = getContext();
 		Configuration cfg = new Configuration(ctx.getResources().getConfiguration());
 		cfg.setLocale(Locale.forLanguageTag(lang));
 		Resources res = ctx.createConfigurationContext(cfg).getResources();
@@ -124,36 +134,43 @@ class VoiceCommandHandler {
 
 		if (amgr.hasAddon(R.id.chat_addon)) {
 			Matcher m = cChat.matcher(cmd);
-			if (m.matches() &&
-					(activity.showFragment(R.id.chat_addon) instanceof MainActivityFragment f)) {
-				f.voiceCommand(new VoiceCommand(cChat.group(m, QUERY), ACTION_CHAT));
-				return true;
+			if (m.matches()) {
+				if (hasUi() && (activity.showFragment(R.id.chat_addon) instanceof MainActivityFragment f)) {
+					f.voiceCommand(new VoiceCommand(cChat.group(m, QUERY), ACTION_CHAT));
+					return true;
+				}
+				return false;
 			}
 		}
 
 		if (aPlay.matcher(cmd).matches()) {
-			activity.getMediaSessionCallback().play().thenRun(activity::goToCurrent);
+			if (hasUi()) callback.play().thenRun(activity::goToCurrent);
+			else callback.onPlay();
 			return true;
 		}
 		if (aPause.matcher(cmd).matches()) {
-			activity.getMediaSessionCallback().onPause();
+			callback.onPause();
 			return true;
 		}
 		if (aStop.matcher(cmd).matches()) {
-			activity.getMediaSessionCallback().onStop();
+			callback.onStop();
 			return true;
 		}
 		if (aPlayFavorites.matcher(cmd).matches()) {
-			activity.showFragment(R.id.favorites_fragment);
-			playFavorites(0);
+			if (hasUi()) {
+				activity.showFragment(R.id.favorites_fragment);
+				playFavorites(0);
+			} else {
+				playFavoritesBackground();
+			}
 			return true;
 		}
 		if (cCurTrack.matcher(cmd).matches()) {
-			activity.goToCurrent();
-			return true;
+			if (hasUi()) activity.goToCurrent();
+			return hasUi();
 		}
 
-		MediaSessionCallback cb = activity.getMediaSessionCallback();
+		MediaSessionCallback cb = callback;
 		MediaEngineManager mgr = cb.getEngineManager();
 		MediaEngine eng;
 
@@ -211,6 +228,7 @@ class VoiceCommandHandler {
 			String location = cFindPlayOpen.group(m, LOCATION);
 
 			if (location == null) {
+				if (!hasUi()) return handleBackgroundNoLocation(vcmd);
 				MainActivityFragment f = activity.getActiveMainActivityFragment();
 				if ((f == null) || !f.isVoiceCommandsSupported()) return false;
 				f.voiceCommand(vcmd);
@@ -231,11 +249,52 @@ class VoiceCommandHandler {
 			}
 
 			if (fid == ID_NULL) return false;
+
+			if (!hasUi()) {
+				if (fid == R.id.youtube_fragment) return searchYoutubeBackground(vcmd);
+				if (fid == R.id.favorites_fragment) return playFavoritesBackgroundByQuery(vcmd);
+				return false;
+			}
+
 			activity.showFragment(fid);
 			searchInFragment(fid, vcmd, 0);
 			return true;
 		}
 
+		return false;
+	}
+
+	private void playFavoritesBackground() {
+		me.aap.fermata.media.lib.MediaLib.Favorites fav = callback.getMediaLib().getFavorites();
+		fav.getLastPlayedItem()
+				.then(last -> (last == null) ? fav.getFirstPlayable() : me.aap.utils.async.Completed.completed(last))
+				.onSuccess(p -> {
+					if (p != null) callback.getHandler().post(() -> callback.playItem(p, 0));
+				});
+	}
+
+	private boolean playFavoritesBackgroundByQuery(VoiceCommand cmd) {
+		// Background-safe best effort: play favorites. Name-based search needs fragment/adapter context.
+		if (cmd.isPlay()) {
+			playFavoritesBackground();
+			return true;
+		}
+		return false;
+	}
+
+	private boolean searchYoutubeBackground(VoiceCommand cmd) {
+		me.aap.fermata.addon.FermataAddon a = AddonManager.get().getAddon("me.aap.fermata.addon.web.yt.YoutubeAddon");
+		if (a instanceof me.aap.fermata.addon.FermataBackgroundVoiceAddon ba) {
+			return ba.handleBackgroundVoiceCommand(callback, cmd);
+		}
+		return false;
+	}
+
+	private boolean handleBackgroundNoLocation(VoiceCommand cmd) {
+		me.aap.fermata.addon.FermataAddon ya = AddonManager.get().getAddon("me.aap.fermata.addon.web.yt.YoutubeAddon");
+		if (ya instanceof me.aap.fermata.addon.FermataBackgroundVoiceAddon ba) {
+			return ba.handleBackgroundVoiceCommand(callback, cmd);
+		}
 		return false;
 	}
 
@@ -273,8 +332,16 @@ class VoiceCommandHandler {
 		else activity.post(() -> playFavorites(attempt + 1));
 	}
 
+	private Context getContext() {
+		return (activity != null) ? activity.getContext() : callback.getContext();
+	}
+
+	private boolean hasUi() {
+		return activity != null;
+	}
+
 	public void updateWordSubst() {
-		String pref = activity.getPrefs().getStringPref(VOICE_CONTROL_SUBST);
+		String pref = me.aap.fermata.ui.activity.MainActivityPrefs.get().getStringPref(VOICE_CONTROL_SUBST);
 		Map<String, String> subst = new HashMap<>();
 		try (BufferedReader r = new BufferedReader(new StringReader(pref))) {
 			for (String l = r.readLine(); l != null; l = r.readLine()) {

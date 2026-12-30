@@ -25,8 +25,10 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.content.pm.ServiceInfo;
 import android.support.v4.media.MediaBrowserCompat.MediaItem;
 import android.support.v4.media.MediaDescriptionCompat;
 import android.support.v4.media.MediaMetadataCompat;
@@ -110,6 +112,7 @@ public class FermataMediaService extends MediaBrowserServiceCompat {
 	private Action actionFavRm;
 	private Bitmap defaultAudioIcon;
 	private Bitmap defaultVideoIcon;
+	private volatile boolean voiceMicActive;
 
 	public MediaLib getLib() {
 		return lib;
@@ -233,8 +236,35 @@ public class FermataMediaService extends MediaBrowserServiceCompat {
 				NotificationManagerCompat.from(this).notify(NOTIF_ID, createNotification(st, currentItem));
 				stopForeground(false);
 			}
-			case STATE_PLAYING -> startForeground(NOTIF_ID, createNotification(st, currentItem));
+			case STATE_PLAYING -> startForegroundCompat(createNotification(st, currentItem));
 			default -> {
+			}
+		}
+	}
+
+	private void startForegroundCompat(Notification n) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+			if (voiceMicActive && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)) {
+				type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+			}
+			startForeground(NOTIF_ID, n, type);
+		} else {
+			startForeground(NOTIF_ID, n);
+		}
+	}
+
+	void setVoiceMicActive(boolean active) {
+		voiceMicActive = active;
+		if (active) {
+			try {
+				PlaybackStateCompat st = session.getController().getPlaybackState();
+				PlayableItem i = (callback == null) ? null : callback.getCurrentItem();
+				if ((st != null) && (st.getState() == STATE_PLAYING)) {
+					startForegroundCompat(createNotification(st.getState(), i));
+				}
+			} catch (Throwable ex) {
+				Log.w(ex, "Failed to update foreground service type for voice");
 			}
 		}
 	}

@@ -45,8 +45,23 @@ public enum Action {
 	VOLUME_UP(R.string.action_vol_up, new VolumeHandler(ADJUST_RAISE)),
 	VOLUME_DOWN(R.string.action_vol_down, new VolumeHandler(ADJUST_LOWER)),
 	VOLUME_MUTE_UNMUTE(R.string.action_vol_mute_unmute, new VolumeHandler(ADJUST_TOGGLE_MUTE)),
-	ACTIVATE_VOICE_CTRL(R.string.action_activate_voice_ctrl,
-			a(a -> a.getMediaSessionCallback().getAssistant().startVoiceAssistant())),
+	ACTIVATE_VOICE_CTRL(R.string.action_activate_voice_ctrl, new Handler() {
+		@Override
+		public void handle(MediaSessionCallback cb, @Nullable MainActivityDelegate a, long timestamp) {
+			if (a != null) {
+				a.startVoiceAssistant();
+				return;
+			}
+			cb.startBackgroundVoiceAssistant();
+		}
+
+		@Override
+		public boolean requiresActivity() {
+			// Decision: when voice control is disabled, keep legacy behavior.
+			// Background (no UI) then falls back to default media-session handling in KeyEventHandler.
+			return !me.aap.fermata.ui.activity.MainActivityPrefs.get().getVoiceControlEnabledPref();
+		}
+	}),
 	MENU(R.string.action_menu, a(a -> a.getNavBarMediator().showMenu(a))),
 	CP_MENU(R.string.action_cp_menu, a(a -> {
 		var cp = a.getControlPanel();
